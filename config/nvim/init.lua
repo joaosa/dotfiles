@@ -1,5 +1,5 @@
 -- Leaders
-vim.g.mapleader = ","
+vim.g.mapleader = " "
 vim.g.maplocalleader = "\\"
 
 -- Options
@@ -224,6 +224,7 @@ require("lazy").setup({
     build = "cargo build -p second-brain-nvim",
     init = function()
       vim.g.second_brain_vault_path = vim.fn.expand("~/second-brain")
+      vim.g.second_brain_key_prefix = "<localleader>"
     end,
     config = function()
       require("second_brain")
