@@ -209,6 +209,9 @@ end
 vim.g._health_tools = health_tools
 
 -- Plugins
+-- Pin plugins in the dotfiles repo, beside the real init.lua
+local lockfile = vim.fs.dirname(vim.uv.fs_realpath(vim.fn.stdpath("config") .. "/init.lua")) .. "/lazy-lock.json"
+
 local second_brain_nvim_dir = "~/ghq/github.com/joaosa/second-brain-tools/extensions/nvim"
 require("lazy").setup({
   -- my work
@@ -935,7 +938,7 @@ require("lazy").setup({
       }
     end,
   },
-})
+}, { lockfile = lockfile })
 
 -- vim.lsp.config() merges into nvim-lspconfig's base; assigning would replace it
 vim.lsp.config("*", { capabilities = require("blink.cmp").get_lsp_capabilities() })
