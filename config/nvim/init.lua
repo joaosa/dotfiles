@@ -1072,7 +1072,6 @@ local wk_keymaps = {
   { "gd", vim.lsp.buf.definition, desc = "LSP definition" },
   { "gD", vim.lsp.buf.declaration, desc = "LSP declaration" },
   { "gy", vim.lsp.buf.type_definition, desc = "LSP type definition" },
-  { "gi", vim.lsp.buf.implementation, desc = "LSP implementation" },
   {
     "K",
     function()
