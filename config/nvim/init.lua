@@ -63,11 +63,11 @@ local CLOSE_KEYS = { "q", "<esc>" }
 
 -- Helpers
 
---- Invert a tool→filetypes map into a filetype→tools map.
-local function invert_tool_fts(tool_fts)
+--- Invert a tool→{ fts } map into a filetype→tools map.
+local function tools_by_ft(tools)
   local by_ft = {}
-  for tool, fts in pairs(tool_fts) do
-    for _, ft in ipairs(fts) do
+  for tool, opts in pairs(tools) do
+    for _, ft in ipairs(opts.fts) do
       by_ft[ft] = by_ft[ft] or {}
       by_ft[ft][#by_ft[ft] + 1] = tool
     end
@@ -124,10 +124,10 @@ vim.opt.rtp:prepend(lazypath)
 
 -- Tools: one source for LSP, conform, nvim-lint, mason and health
 
--- mason_name = false: installed by Nix (nix/packages.nix); bin: executable for health
+-- mason: package name, or false when not installed by mason; bin: executable for health
 local lsp_servers = {
   lua_ls = {
-    mason_name = "lua-language-server",
+    mason = "lua-language-server",
     settings = { Lua = { diagnostics = { globals = { "hs", "spoon" } } } },
   },
   gopls = {
@@ -139,7 +139,7 @@ local lsp_servers = {
       },
     },
   },
-  terraformls = { mason_name = "terraform-ls" },
+  terraformls = { mason = "terraform-ls" },
   pyright = {
     settings = {
       python = {
@@ -154,62 +154,59 @@ local lsp_servers = {
     },
   },
   ruff = {},
-  ts_ls = { mason_name = "typescript-language-server" },
-  yamlls = { mason_name = "yaml-language-server" },
-  vimls = { mason_name = "vim-language-server" },
-  ansiblels = { mason_name = "ansible-language-server" },
-  bashls = { mason_name = "bash-language-server" },
+  ts_ls = { mason = "typescript-language-server" },
+  yamlls = { mason = "yaml-language-server" },
+  vimls = { mason = "vim-language-server" },
+  ansiblels = { mason = "ansible-language-server" },
+  bashls = { mason = "bash-language-server" },
   sqlls = { bin = "sql-language-server" },
-  nil_ls = { mason_name = false, bin = "nil" },
+  nil_ls = { mason = false, bin = "nil" },
 }
 
-local formatter_fts = {
+local formatters = {
   prettierd = {
-    "javascript",
-    "typescript",
-    "javascriptreact",
-    "typescriptreact",
-    "css",
-    "json",
-    "html",
-    "markdown",
-    "yaml",
+    fts = {
+      "javascript",
+      "typescript",
+      "javascriptreact",
+      "typescriptreact",
+      "css",
+      "json",
+      "html",
+      "markdown",
+      "yaml",
+    },
   },
-  stylua = { "lua" },
-  goimports = { "go" },
-  nixfmt = { "nix" },
-  sqlfluff = { "sql" },
-  ruff_format = { "python" },
-  shfmt = { "sh", "bash" },
+  stylua = { fts = { "lua" } },
+  goimports = { fts = { "go" } },
+  nixfmt = { fts = { "nix" }, mason = false },
+  sqlfluff = { fts = { "sql" } },
+  ruff_format = { fts = { "python" }, mason = false, bin = "ruff" },
+  shfmt = { fts = { "sh", "bash" } },
 }
 
-local linter_fts = {
-  sqlfluff = { "sql" },
-  yamllint = { "yaml" },
-  ruff = { "python" },
-  shellcheck = { "sh", "bash" },
-  ["ansible-lint"] = { FT_ANSIBLE },
+local linters = {
+  sqlfluff = { fts = { "sql" }, mason = false },
+  yamllint = { fts = { "yaml" } },
+  ruff = { fts = { "python" }, mason = false },
+  shellcheck = { fts = { "sh", "bash" } },
+  ["ansible-lint"] = { fts = { FT_ANSIBLE } },
 }
 
-local formatters_by_ft = invert_tool_fts(formatter_fts)
-local linters_by_ft = invert_tool_fts(linter_fts)
-
-local lsp_mason_names = {}
-local health_lsps = {}
-for name, opts in pairs(lsp_servers) do
-  if opts.mason_name ~= false then
-    lsp_mason_names[#lsp_mason_names + 1] = opts.mason_name or name
+local mason_tools = {}
+local health_tools = {}
+for kind, tools in pairs({ lsp = lsp_servers, formatters = formatters, linters = linters }) do
+  health_tools[kind] = {}
+  for name, tool in pairs(tools) do
+    if tool.mason ~= false then
+      mason_tools[#mason_tools + 1] = tool.mason or name
+    end
+    table.insert(health_tools[kind], tool.bin or tool.mason or name)
   end
-  health_lsps[#health_lsps + 1] = opts.bin or opts.mason_name or name
-end
-
-local health_formatters = {}
-for name in pairs(formatter_fts) do
-  health_formatters[#health_formatters + 1] = name == "ruff_format" and "ruff" or name
 end
 
 -- Read by lua/config/health.lua
-vim.g._health_tools = { lsp = health_lsps, formatters = health_formatters, linters = vim.tbl_keys(linter_fts) }
+vim.g._health_tools = health_tools
 
 -- Plugins
 local second_brain_nvim_dir = "~/ghq/github.com/joaosa/second-brain-tools/extensions/nvim"
@@ -599,33 +596,14 @@ require("lazy").setup({
     "WhoIsSethDaniel/mason-tool-installer.nvim",
     lazy = false,
     dependencies = { "mason-org/mason.nvim" },
-    config = function()
-      local ensure_installed = vim.list_extend({}, lsp_mason_names)
-      -- ruff_format ships with the ruff LSP; nixfmt comes from Nix
-      local formatter_skip = { ruff_format = true, nixfmt = true }
-      for formatter in pairs(formatter_fts) do
-        if not formatter_skip[formatter] then
-          ensure_installed[#ensure_installed + 1] = formatter
-        end
-      end
-      -- Already installed as an LSP server or formatter
-      local linter_skip = { ruff = true, sqlfluff = true }
-      for linter in pairs(linter_fts) do
-        if not linter_skip[linter] then
-          ensure_installed[#ensure_installed + 1] = linter
-        end
-      end
-      require("mason-tool-installer").setup({
-        ensure_installed = ensure_installed,
-      })
-    end,
+    opts = { ensure_installed = mason_tools },
   },
   {
     "stevearc/conform.nvim",
     event = "BufWritePre",
     config = function()
       require("conform").setup({
-        formatters_by_ft = vim.tbl_extend("force", formatters_by_ft, {
+        formatters_by_ft = vim.tbl_extend("force", tools_by_ft(formatters), {
           ["_"] = { "trim_whitespace" },
         }),
         default_format_opts = {
@@ -646,7 +624,7 @@ require("lazy").setup({
     "mfussenegger/nvim-lint",
     event = "BufWritePost",
     config = function()
-      require("lint").linters_by_ft = linters_by_ft
+      require("lint").linters_by_ft = tools_by_ft(linters)
 
       local lint_group = vim.api.nvim_create_augroup("UserLint", { clear = true })
 
@@ -949,7 +927,7 @@ require("lazy").setup({
 vim.lsp.config("*", { capabilities = require("blink.cmp").get_lsp_capabilities() })
 for server_name, opts in pairs(lsp_servers) do
   local lsp_opts = vim.tbl_extend("force", {}, opts)
-  lsp_opts.mason_name = nil
+  lsp_opts.mason = nil
   lsp_opts.bin = nil
   vim.lsp.config(server_name, lsp_opts)
 end
@@ -1065,6 +1043,12 @@ vim.diagnostic.config({
 })
 
 -- Keymaps
+
+--- True in a Rust buffer once rustaceanvim has loaded.
+local function has_rustlsp()
+  return vim.bo.filetype == "rust" and vim.fn.exists(":RustLsp") > 0
+end
+
 local wk_keymaps = {
   -- LSP mappings
   { "gh", "<cmd>Trouble lsp_references toggle<cr>", desc = "LSP references" },
@@ -1075,7 +1059,7 @@ local wk_keymaps = {
   {
     "K",
     function()
-      if vim.bo.filetype == "rust" and vim.fn.exists(":RustLsp") > 0 then
+      if has_rustlsp() then
         vim.cmd.RustLsp({ "hover", "actions" })
       else
         vim.lsp.buf.hover()
@@ -1089,7 +1073,7 @@ local wk_keymaps = {
   {
     "<leader>ca",
     function()
-      if vim.bo.filetype == "rust" and vim.fn.exists(":RustLsp") > 0 then
+      if has_rustlsp() then
         vim.cmd.RustLsp("codeAction")
       else
         require("actions-preview").code_actions()
@@ -1267,35 +1251,6 @@ local wk_keymaps = {
     desc = "Previous todo comment",
   },
 
-  {
-    "]c",
-    function()
-      if vim.wo.diff then
-        return "]c"
-      end
-      vim.schedule(function()
-        require("gitsigns").next_hunk()
-      end)
-      return "<Ignore>"
-    end,
-    desc = "Next git hunk",
-    expr = true,
-  },
-  {
-    "[c",
-    function()
-      if vim.wo.diff then
-        return "[c"
-      end
-      vim.schedule(function()
-        require("gitsigns").prev_hunk()
-      end)
-      return "<Ignore>"
-    end,
-    desc = "Previous git hunk",
-    expr = true,
-  },
-
   -- Spelling navigation (using vim defaults)
   { "]s", desc = "Next misspelled word" },
   { "[s", desc = "Previous misspelled word" },
@@ -1312,42 +1267,40 @@ local wk_keymaps = {
   { "<leader>e", "<cmd>Oil<cr>", desc = "file explorer" },
 }
 
+-- Git hunk navigation keymaps (generated); ]c and [c stay builtin in diff mode
+local hunk_keymaps = {
+  { "]c", "next_hunk", "Next git hunk" },
+  { "[c", "prev_hunk", "Previous git hunk" },
+}
+for _, m in ipairs(hunk_keymaps) do
+  wk_keymaps[#wk_keymaps + 1] = {
+    m[1],
+    function()
+      if vim.wo.diff then
+        return m[1]
+      end
+      vim.schedule(function()
+        require("gitsigns")[m[2]]()
+      end)
+      return "<Ignore>"
+    end,
+    desc = m[3],
+    expr = true,
+  }
+end
+
 -- Go keymaps (generated)
 local go_keymaps = {
-  {
-    "t",
-    function()
-      return "test " .. vim.fn.expand("%")
-    end,
-    "Run tests in current file",
-  },
-  {
-    "T",
-    function()
-      return "test ./..."
-    end,
-    "Run all tests",
-  },
-  {
-    "r",
-    function()
-      return "run " .. vim.fn.expand("%")
-    end,
-    "Run current file",
-  },
-  {
-    "b",
-    function()
-      return "build"
-    end,
-    "Build package",
-  },
+  { "t", "test %", "Run tests in current file" },
+  { "T", "test ./...", "Run all tests" },
+  { "r", "run %", "Run current file" },
+  { "b", "build", "Build package" },
 }
 for _, m in ipairs(go_keymaps) do
   wk_keymaps[#wk_keymaps + 1] = {
     "<localleader>g" .. m[1],
     function()
-      vim.cmd("split | term go " .. m[2]())
+      vim.cmd("split | term go " .. m[2])
     end,
     desc = m[3],
     ft = "go",
@@ -1368,7 +1321,7 @@ for _, m in ipairs(rust_keymaps) do
   wk_keymaps[#wk_keymaps + 1] = {
     "<localleader>r" .. m[1],
     function()
-      if vim.fn.exists(":RustLsp") > 0 then
+      if has_rustlsp() then
         vim.cmd.RustLsp(m[2])
       end
     end,
