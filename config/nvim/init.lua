@@ -1155,20 +1155,21 @@ local wk_keymaps = {
   },
 
   -- Git mappings
+  -- Keys mirror the prezto aliases in config/zsh/git/alias.zsh
   { "<leader>g", group = "git" },
   { "<leader>gg", "<cmd>Neogit<cr>", desc = "Neogit" },
   { "<leader>gws", "<cmd>Telescope git_status<cr>", desc = "git status" },
   { "<leader>gwd", "<cmd>DiffviewOpen<cr>", desc = "git diff" },
   { "<leader>gco", "<cmd>Gitsigns reset_buffer<cr>", desc = "git checkout" },
-  { "<leader>gcop", "<cmd>Gitsigns reset_hunk<cr>", desc = "git checkout -p" },
+  { "<leader>gcO", "<cmd>Gitsigns reset_hunk<cr>", desc = "git checkout -p" },
   { "<leader>gia", "<cmd>Gitsigns stage_buffer<cr>", desc = "git add" },
-  { "<leader>giap", "<cmd>Gitsigns stage_hunk<cr>", desc = "git add -p" },
+  { "<leader>giA", "<cmd>Gitsigns stage_hunk<cr>", desc = "git add -p" },
   { "<leader>gir", "<cmd>Gitsigns reset_buffer_index<cr>", desc = "git reset" },
   { "<leader>gb", "<cmd>Gitsigns toggle_current_line_blame<cr>", desc = "git blame" },
   { "<leader>gl", "<cmd>DiffviewFileHistory %<cr>", desc = "git logs" },
   { "<leader>gL", "<cmd>DiffviewFileHistory<cr>", desc = "git logs (all)" },
   { "<leader>gp", "<cmd>Octo pr create<cr>", desc = "git pr" },
-  { "<leader>gc", "<cmd>GitConflictListQf<cr>", desc = "git conflicts" },
+  { "<leader>gCl", "<cmd>GitConflictListQf<cr>", desc = "git conflicts" },
 
   -- Trouble mappings
   { "<leader>x", group = "diagnostics" },
