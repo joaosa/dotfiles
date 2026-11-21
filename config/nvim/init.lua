@@ -183,6 +183,8 @@ local formatters = {
   sqlfluff = { fts = { "sql" } },
   ruff_format = { fts = { "python" }, mason = false, bin = "ruff" },
   shfmt = { fts = { "sh", "bash" } },
+  -- Vault markdown only; chosen in the conform setup
+  rumdl = { fts = {}, mason = false },
 }
 
 local linters = {
@@ -765,7 +767,7 @@ require("lazy").setup({
   },
 
   -- discoverability
-  { "folke/which-key.nvim", event = "VeryLazy" },
+  { "folke/which-key.nvim", lazy = false },
   {
     "nvim-telescope/telescope.nvim",
     cmd = "Telescope",
@@ -1000,10 +1002,8 @@ vim.api.nvim_create_autocmd("FileType", {
     "help",
     "man",
     "qf",
-    "lspinfo",
     "checkhealth",
     "startuptime",
-    "tsplayground",
     "PlenaryTestPopup",
   },
   callback = function(event)
@@ -1011,13 +1011,13 @@ vim.api.nvim_create_autocmd("FileType", {
   end,
 })
 
--- Easy close for LSP floating windows
+-- Easy close for floating windows that don't hold a file
 vim.api.nvim_create_autocmd("BufEnter", {
   group = close_group,
   callback = function()
     local win = vim.api.nvim_get_current_win()
     local config = vim.api.nvim_win_get_config(win)
-    if config.relative ~= "" then
+    if config.relative ~= "" and vim.bo.buftype ~= "" then
       set_close_keymaps(0, "Close floating window")
     end
   end,
