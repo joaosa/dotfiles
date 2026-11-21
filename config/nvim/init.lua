@@ -581,7 +581,7 @@ require("lazy").setup({
         if vim.bo.buftype == "" then
           incr_grow()
         else
-          vim.api.nvim_feedkeys(vim.keycode("<CR>"), "n", false)
+          vim.api.nvim_feedkeys(vim.keycode("<CR>"), "ni", false)
         end
       end, "Init/grow selection")
       map("x", "<CR>", incr_grow, "Grow selection")
@@ -1153,7 +1153,7 @@ local wk_keymaps = {
   },
 
   -- Git mappings
-  -- Keys mirror the prezto aliases in config/zsh/git/alias.zsh
+  -- gw*, gc*, gi* and gC* mirror the prezto aliases in config/zsh/git/alias.zsh
   { "<leader>g", group = "git" },
   { "<leader>gg", "<cmd>Neogit<cr>", desc = "Neogit" },
   { "<leader>gws", "<cmd>Telescope git_status<cr>", desc = "git status" },
