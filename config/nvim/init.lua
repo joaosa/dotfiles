@@ -576,7 +576,14 @@ require("lazy").setup({
         set_visual({ sr, sc, er, ec })
       end
 
-      map("n", "<CR>", incr_grow, "Init/grow selection")
+      -- Special buffers (quickfix, cmdwin) keep the builtin <CR>
+      map("n", "<CR>", function()
+        if vim.bo.buftype == "" then
+          incr_grow()
+        else
+          vim.api.nvim_feedkeys(vim.keycode("<CR>"), "n", false)
+        end
+      end, "Init/grow selection")
       map("x", "<CR>", incr_grow, "Grow selection")
       map("x", "<BS>", incr_shrink, "Shrink selection")
     end,
