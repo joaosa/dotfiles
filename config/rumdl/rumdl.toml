@@ -1,0 +1,36 @@
+# User-level rumdl config. Neovim runs rumdl only on Obsidian vault notes
+# (config/nvim/init.lua), so this mirrors the vault's Obsidian Linter rules.
+# Frontmatter and pasted bullets are handled by `notes style fix`.
+[global]
+flavor = "obsidian"
+enable = [
+  "MD001", # header-increment
+  "MD004", # unordered-list-style
+  "MD009", # trailing-spaces
+  "MD012", # consecutive-blank-lines
+  "MD022", # heading-blank-lines
+  "MD029", # ordered-list-style
+  "MD030", # space-after-list-markers
+  "MD039", # remove-link-spacing
+  "MD047", # line-break-at-document-end
+  "MD049", # emphasis-style
+  "MD050", # strong-style
+  "MD064", # remove-multiple-spaces
+  "MD069", # remove-consecutive-list-markers
+  "MD071", # heading-blank-lines: empty line after YAML
+  "MD076", # remove-empty-lines-between-list-markers-and-checklists
+]
+# MD063 (capitalize-headings) stays off: it recases wikilinks, tags and block ids.
+
+[MD004]
+style = "dash"
+
+[MD009]
+br-spaces = 0
+strict = true
+
+[MD029]
+style = "ordered"
+
+[MD076]
+style = "tight"

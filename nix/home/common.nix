@@ -35,6 +35,7 @@ let
     ".config/nvim/lua".source = link "config/nvim/lua";
     ".config/git/allowed_signers".source = link "config/git/allowed_signers";
     ".config/ruff/ruff.toml".source = link "config/ruff/ruff.toml";
+    ".config/rumdl/rumdl.toml".source = link "config/rumdl/rumdl.toml";
     ".gitconfig".source = link "config/git/gitconfig";
     ".gitignore_global".source = link "config/git/gitignore_global";
     ".kubectl_aliases" = {

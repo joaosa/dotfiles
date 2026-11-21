@@ -612,6 +612,13 @@ require("lazy").setup({
       require("conform").setup({
         formatters_by_ft = vim.tbl_extend("force", tools_by_ft(formatters), {
           ["_"] = { "trim_whitespace" },
+          -- Vault notes follow the Obsidian Linter rules (config/rumdl), which
+          -- prettier would restyle; rumdl comes from Nix
+          markdown = function(bufnr)
+            local vault = vim.g.second_brain_vault_path
+            local in_vault = vault and vim.startswith(vim.api.nvim_buf_get_name(bufnr), vault .. "/")
+            return { in_vault and "rumdl" or "prettierd" }
+          end,
         }),
         default_format_opts = {
           lsp_format = "fallback",

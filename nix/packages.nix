@@ -126,6 +126,8 @@ in
   pkgs.qrencode
   pkgs.ripgrep
   (pkgs.callPackage ./packages/roborev.nix { })
+  # Formats Obsidian vault notes from neovim (config/rumdl).
+  pkgs.rumdl
   pkgs.rustup
   pkgs.scc
   pkgs.sccache
