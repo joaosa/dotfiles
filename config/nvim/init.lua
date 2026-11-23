@@ -1039,10 +1039,13 @@ vim.api.nvim_create_autocmd("BufEnter", {
       return
     end
     for _, key in ipairs(CLOSE_KEYS) do
-      -- Checked per keypress: the buffer may later be named or shown in a split
-      vim.keymap.set("n", key, function()
-        return in_temp_float() and "<cmd>close<cr>" or key
-      end, { buffer = event.buf, expr = true, silent = true, desc = "Close floating window" })
+      -- Keep a mapping the buffer already has, such as the help one above
+      if vim.fn.maparg(key, "n", false, true).buffer ~= 1 then
+        -- Checked per keypress: the buffer may later be named or shown in a split
+        vim.keymap.set("n", key, function()
+          return in_temp_float() and "<cmd>close<cr>" or key
+        end, { buffer = event.buf, expr = true, silent = true, desc = "Close floating window" })
+      end
     end
   end,
 })
