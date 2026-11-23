@@ -68,8 +68,9 @@ Submit the state you are handing back:
 - Uncommitted work: `roborev review --dirty --wait`. The snapshot covers the whole
   working tree, including changes that are not yours.
 - Commits: the post-commit hook enqueues the review; run `roborev job wait` for
-  HEAD instead of submitting a duplicate. If the repository has no roborev
-  post-commit hook, run `roborev hook install`, then `roborev review --wait`.
+  HEAD instead of submitting a duplicate. If no job exists for that commit, run
+  `roborev review --wait`. If the repository has no roborev post-commit hook,
+  run `roborev hook install` first.
   Install the hook only where the standing exception covers the review.
   Use `roborev review --branch --wait` for a branch of several commits.
 
