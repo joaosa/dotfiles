@@ -112,17 +112,22 @@ local lockfile = vim.fs.dirname(vim.uv.fs_realpath(debug.getinfo(1, "S").source:
 local lazypath = vim.fn.stdpath("data") .. "/lazy/lazy.nvim"
 if not vim.uv.fs_stat(lazypath) then
   local lazyrepo = "https://github.com/folke/lazy.nvim.git"
-  local out = vim.fn.system({ "git", "clone", "--filter=blob:none", "--branch=stable", lazyrepo, lazypath })
+  -- Build in a private directory so concurrent first starts cannot clobber each other
+  local staging = lazypath .. "." .. vim.uv.os_getpid()
+  local out = vim.fn.system({ "git", "clone", "--filter=blob:none", "--branch=stable", lazyrepo, staging })
   -- Start from the pinned lazy.nvim rather than whatever stable is today
   local ok, lock = pcall(function()
     return vim.json.decode(table.concat(vim.fn.readfile(lockfile), "\n"))
   end)
   if vim.v.shell_error == 0 and ok and lock["lazy.nvim"] then
-    out = vim.fn.system({ "git", "-C", lazypath, "checkout", "--quiet", lock["lazy.nvim"].commit })
+    out = vim.fn.system({ "git", "-C", staging, "checkout", "--quiet", lock["lazy.nvim"].commit })
   end
-  if vim.v.shell_error ~= 0 then
-    -- Drop the partial clone so the next start retries
-    vim.fn.delete(lazypath, "rf")
+  local failed = vim.v.shell_error ~= 0
+  -- Publish; if another instance won the race, keep its install
+  if failed or not vim.uv.fs_rename(staging, lazypath) then
+    vim.fn.delete(staging, "rf")
+  end
+  if failed then
     vim.api.nvim_echo({
       { "Failed to bootstrap lazy.nvim:\n", "ErrorMsg" },
       { out, "WarningMsg" },
