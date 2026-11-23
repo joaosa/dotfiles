@@ -105,6 +105,9 @@ vim.filetype.add({
   pattern = ansible_patterns,
 })
 
+-- Pin plugins in the dotfiles repo, beside the real init.lua
+local lockfile = vim.fs.dirname(vim.uv.fs_realpath(debug.getinfo(1, "S").source:sub(2))) .. "/lazy-lock.json"
+
 -- Bootstrap lazy.nvim
 local lazypath = vim.fn.stdpath("data") .. "/lazy/lazy.nvim"
 if not vim.uv.fs_stat(lazypath) then
@@ -118,6 +121,13 @@ if not vim.uv.fs_stat(lazypath) then
     }, true, {})
     vim.fn.getchar()
     os.exit(1)
+  end
+  -- Start from the pinned lazy.nvim rather than whatever stable is today
+  local ok, lock = pcall(function()
+    return vim.json.decode(table.concat(vim.fn.readfile(lockfile), "\n"))
+  end)
+  if ok and lock["lazy.nvim"] then
+    vim.fn.system({ "git", "-C", lazypath, "checkout", "--quiet", lock["lazy.nvim"].commit })
   end
 end
 vim.opt.rtp:prepend(lazypath)
@@ -211,9 +221,6 @@ end
 vim.g._health_tools = health_tools
 
 -- Plugins
--- Pin plugins in the dotfiles repo, beside the real init.lua
-local lockfile = vim.fs.dirname(vim.uv.fs_realpath(vim.fn.stdpath("config") .. "/init.lua")) .. "/lazy-lock.json"
-
 local second_brain_nvim_dir = "~/ghq/github.com/joaosa/second-brain-tools/extensions/nvim"
 require("lazy").setup({
   -- my work
