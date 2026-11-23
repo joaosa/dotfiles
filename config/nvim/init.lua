@@ -125,14 +125,15 @@ if not vim.uv.fs_stat(lazypath) then
     out = vim.fn.system({ "git", "-C", staging, "checkout", "--quiet", lock["lazy.nvim"].commit })
   end
   local failed = vim.v.shell_error ~= 0
+  local _, publish_err
   if not failed then
-    -- Publish; a failed rename is fine only if another instance published first
-    local _, err = vim.uv.fs_rename(staging, lazypath)
-    if err and not vim.uv.fs_stat(lazypath) then
-      failed, out = true, err
-    end
+    _, publish_err = vim.uv.fs_rename(staging, lazypath)
   end
   vim.fn.delete(staging, "rf")
+  -- A failed publish is fine only if another instance left a usable install
+  if publish_err and not vim.uv.fs_stat(lazypath .. "/lua/lazy/init.lua") then
+    failed, out = true, publish_err
+  end
   if failed then
     vim.api.nvim_echo({
       { "Failed to bootstrap lazy.nvim:\n", "ErrorMsg" },
