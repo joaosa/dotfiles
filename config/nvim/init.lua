@@ -1020,15 +1020,24 @@ vim.api.nvim_create_autocmd("FileType", {
   end,
 })
 
--- Easy close for floating windows that don't hold a file
+-- Easy close for floating windows on unlisted buffers that don't hold a file
+local function in_temp_float()
+  local floating = vim.api.nvim_win_get_config(0).relative ~= ""
+  local holds_file = vim.bo.buftype == "" and vim.api.nvim_buf_get_name(0) ~= ""
+  return floating and not vim.bo.buflisted and not holds_file
+end
+
 vim.api.nvim_create_autocmd("BufEnter", {
   group = close_group,
-  callback = function()
-    local win = vim.api.nvim_get_current_win()
-    local config = vim.api.nvim_win_get_config(win)
-    local holds_file = vim.bo.buftype == "" and (vim.api.nvim_buf_get_name(0) ~= "" or vim.bo.buflisted)
-    if config.relative ~= "" and not holds_file then
-      set_close_keymaps(0, "Close floating window")
+  callback = function(event)
+    if not in_temp_float() then
+      return
+    end
+    for _, key in ipairs(CLOSE_KEYS) do
+      -- Checked per keypress: the buffer may later be named or shown in a split
+      vim.keymap.set("n", key, function()
+        return in_temp_float() and "<cmd>close<cr>" or key
+      end, { buffer = event.buf, expr = true, silent = true, desc = "Close floating window" })
     end
   end,
 })
