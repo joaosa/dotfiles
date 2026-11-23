@@ -80,8 +80,10 @@ make check NIX='/nix/var/nix/profiles/default/bin/nix --extra-experimental-featu
 ```
 
 The requested changes are implemented and verified. No further feature is selected.
-Do not commit, activate the system, or start a fresh roborev review merely because
-this handoff is resumed; those actions still need their applicable authorization.
+Do not commit or activate the system merely because this handoff is resumed; those
+actions still need their applicable authorization. Since 2026-11-23 the shared
+guidance pre-approves roborev reviews and requires the review loop on every change,
+which supersedes the roborev restrictions recorded below.
 
 ## Completed changes
 

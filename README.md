@@ -247,10 +247,14 @@ Claude hides the same six synced skills through `skillOverrides` in the shared
 settings in [`nix/home/common.nix`](./nix/home/common.nix), merged into each
 profile on activation. Plugin skills have no Claude counterpart to exclude.
 
-The shared guidance also covers roborev: inspect relevant existing local reviews,
-verify findings against the current code, and track the reviewed commit or snapshot.
-Fresh reviews and automatic review hooks remain subject to the outbound-data rule;
-`roborev fix` and `refine` can edit and commit, so they require appropriate scope.
+The shared guidance also automates roborev in every repository: agents submit each
+change for review, verify the findings against the code, fix or answer them, and
+resubmit until the review passes, stopping after five rounds or a recurring finding.
+Reviews through the local daemon and the default agent in `~/.roborev/config.toml`
+are a standing exception to the outbound-data rule; another agent, provider or model
+host, including one set by a repository's `.roborev.toml`, or a remote server still
+needs approval. Agents that roborev itself launched do not start the loop. Agents install the post-commit hook where it is missing; they
+run `roborev fix`, `refine` and `run` only on request, as those edit and commit.
 
 Public web requests containing no private or identifying data do not have a blanket
 Claude permission prompt. The shared outbound-data rule still requires approval for
