@@ -113,21 +113,23 @@ local lazypath = vim.fn.stdpath("data") .. "/lazy/lazy.nvim"
 if not vim.uv.fs_stat(lazypath) then
   local lazyrepo = "https://github.com/folke/lazy.nvim.git"
   local out = vim.fn.system({ "git", "clone", "--filter=blob:none", "--branch=stable", lazyrepo, lazypath })
+  -- Start from the pinned lazy.nvim rather than whatever stable is today
+  local ok, lock = pcall(function()
+    return vim.json.decode(table.concat(vim.fn.readfile(lockfile), "\n"))
+  end)
+  if vim.v.shell_error == 0 and ok and lock["lazy.nvim"] then
+    out = vim.fn.system({ "git", "-C", lazypath, "checkout", "--quiet", lock["lazy.nvim"].commit })
+  end
   if vim.v.shell_error ~= 0 then
+    -- Drop the partial clone so the next start retries
+    vim.fn.delete(lazypath, "rf")
     vim.api.nvim_echo({
-      { "Failed to clone lazy.nvim:\n", "ErrorMsg" },
+      { "Failed to bootstrap lazy.nvim:\n", "ErrorMsg" },
       { out, "WarningMsg" },
       { "\nPress any key to exit..." },
     }, true, {})
     vim.fn.getchar()
     os.exit(1)
-  end
-  -- Start from the pinned lazy.nvim rather than whatever stable is today
-  local ok, lock = pcall(function()
-    return vim.json.decode(table.concat(vim.fn.readfile(lockfile), "\n"))
-  end)
-  if ok and lock["lazy.nvim"] then
-    vim.fn.system({ "git", "-C", lazypath, "checkout", "--quiet", lock["lazy.nvim"].commit })
   end
 end
 vim.opt.rtp:prepend(lazypath)
