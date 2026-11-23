@@ -1024,7 +1024,8 @@ vim.api.nvim_create_autocmd("BufEnter", {
   callback = function()
     local win = vim.api.nvim_get_current_win()
     local config = vim.api.nvim_win_get_config(win)
-    if config.relative ~= "" and vim.bo.buftype ~= "" then
+    local holds_file = vim.bo.buftype == "" and (vim.api.nvim_buf_get_name(0) ~= "" or vim.bo.buflisted)
+    if config.relative ~= "" and not holds_file then
       set_close_keymaps(0, "Close floating window")
     end
   end,
