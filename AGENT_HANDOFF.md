@@ -237,7 +237,8 @@ Outbound requests containing private content or identifying data require chat
 approval for each action, including credentials, repository content, handles,
 and home paths. No uploads were needed for this work. Keep PRs below 700 changed
 lines and check against the actual base before opening one. Existing approvals
-do not authorize new outbound actions.
+do not authorize new outbound actions. The shared guidance's roborev exception
+applies.
 
 The original shared guidance snapshot is at
 `/private/tmp/agent-guidance.before.md`; the applied draft is at

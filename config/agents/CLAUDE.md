@@ -61,6 +61,7 @@ its daemon fails; say which.
    defaults, ask before each review or commit.
 2. Submit:
    - Uncommitted: `roborev review --dirty --wait`. Do not commit just to review.
+     It sends the whole working tree, including changes that are not yours.
    - Committed: `roborev job wait` picks up the post-commit hook's job for HEAD.
      If there is none, run `roborev review --wait`. If the hook is missing
      and step 1 needed no approval, add it with `roborev hook install`.
@@ -70,7 +71,7 @@ its daemon fails; say which.
    - Wrong: `roborev job comment --job <id> "<evidence>"`, no code change.
    - Outside your task: leave it and report it.
 4. Repeat from step 1 after each fix, until the verdict is pass. Stop early and
-   report when nothing in your task is left to fix, a fixed finding returns,
+   report when a review leaves nothing in your task to fix, a fixed finding returns,
    the verdict is `unable_to_review`, or five rounds have run.
 5. Close each failed job you fixed or answered with `roborev job close <id>`,
    then report the final job ID and verdict.
