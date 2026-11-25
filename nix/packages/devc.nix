@@ -3,6 +3,7 @@
   stdenvNoCC,
   python3,
   callPackage,
+  writeText,
 }:
 
 # Repo-owned Claude Code + Codex devcontainer templates, adapted from Trail of
@@ -12,7 +13,7 @@
 # derivation only stages the audited templates and helpers into the store and
 # installs a guard as `devc`, making `make switch` the only install/update path.
 let
-  # Egress allowlists, substituted into the staged profile JSONs so the shared
+  # Egress allowlists, set on the generated profile JSONs so the shared
   # base cannot drift between profiles. Once github.com is admitted the
   # firewall cannot stop credentialed exfiltration (an attacker-supplied PAT
   # pushes anywhere), so its guarantee is "no direct-to-attacker traffic";
@@ -85,6 +86,28 @@ let
     "post-start.sh"
     "entrypoint.sh"
   ];
+
+  # A profile is base.devcontainer.json with its own <profile>.devcontainer.json
+  # merged over it; a profile's mounts are appended to the shared ones.
+  profileJSON =
+    profile: domains:
+    let
+      base = lib.importJSON (templateDir + "/base.devcontainer.json");
+      overrides = lib.importJSON (templateDir + "/${profile}.devcontainer.json");
+    in
+    writeText "${profile}.devcontainer.json" (
+      builtins.toJSON (
+        lib.recursiveUpdate (lib.recursiveUpdate base overrides) {
+          build.args.AGENT_ALLOWED_DOMAINS = lib.concatStringsSep " " domains;
+          mounts =
+            map (lib.replaceStrings [ "@PROFILE@" ] [ profile ]) base.mounts ++ (overrides.mounts or [ ]);
+        }
+      )
+    );
+  profiles = {
+    audit = auditDomains;
+    fleet = fleetDomains;
+  };
 in
 stdenvNoCC.mkDerivation {
   pname = "agent-devcontainer";
@@ -104,11 +127,11 @@ stdenvNoCC.mkDerivation {
         lib.mapAttrsToList (name: value: "--replace-fail '@${name}@' '${value}'") dockerArgs
       )
     }
-    substitute ${templateDir + "/audit.devcontainer.json"} "$templates/audit.devcontainer.json" \
-      --replace-fail '@AGENT_ALLOWED_DOMAINS@' '${lib.concatStringsSep " " auditDomains}'
-    substitute ${templateDir + "/fleet.devcontainer.json"} "$templates/fleet.devcontainer.json" \
-      --replace-fail '@AGENT_ALLOWED_DOMAINS@' '${lib.concatStringsSep " " fleetDomains}'
-    chmod 0644 "$templates/audit.devcontainer.json" "$templates/fleet.devcontainer.json"
+    ${lib.concatStrings (
+      lib.mapAttrsToList (profile: domains: ''
+        ${python3}/bin/python3 -m json.tool ${profileJSON profile domains} "$templates/${profile}.devcontainer.json"
+      '') profiles
+    )}
 
     mkdir -p "$out/libexec"
     ${lib.concatMapStrings
