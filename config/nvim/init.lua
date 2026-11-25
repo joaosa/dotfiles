@@ -1189,7 +1189,7 @@ local wk_keymaps = {
   },
 
   -- Git mappings
-  -- gw*, gc*, gi* and gC* mirror the prezto aliases in config/zsh/git/alias.zsh
+  -- gw*, gc*, gi* and gC* mirror the aliases in prezto's git module (modules/git/alias.zsh)
   { "<leader>g", group = "git" },
   { "<leader>gg", "<cmd>Neogit<cr>", desc = "Neogit" },
   { "<leader>gws", "<cmd>Telescope git_status<cr>", desc = "git status" },

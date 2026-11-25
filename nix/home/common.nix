@@ -17,6 +17,9 @@ let
   homePackages = import ../packages.nix {
     inherit pkgs;
   };
+  # Only the git module's aliases and functions are used, straight from the
+  # nixpkgs package, so they follow the flake lock.
+  preztoGit = "${pkgs.zsh-prezto}/share/zsh-prezto/modules/git";
   qwen3AsrModel = import ./qwen3-asr.nix { inherit pkgs; };
   # Same derivation that puts `devc` on PATH; `agent` stages its templates.
   devc = pkgs.callPackage ../packages/devc.nix { };
@@ -571,7 +574,7 @@ in
 
       initContent = lib.mkMerge [
         (lib.mkOrder 550 ''
-          fpath=(${homeDir}/.local/share/zsh/site-functions ${dotfilesPath}/config/zsh/git/functions $fpath)
+          fpath=(${homeDir}/.local/share/zsh/site-functions ${preztoGit}/functions $fpath)
         '')
         ''
           # zle helpers prezto used to provide.
@@ -590,11 +593,10 @@ in
           zstyle ':completion:*:descriptions' format ' -- %d --'
           zstyle ':completion:*:warnings' format ' -- no matches found --'
 
-          # Git aliases and helpers vendored from prezto's git module; see
-          # config/zsh/git/README.md. Out-of-store paths, like config/ symlinks,
-          # so edits take effect in new shells without a rebuild.
-          autoload -Uz ${dotfilesPath}/config/zsh/git/functions/[^_]*(N.:t)
-          source ${dotfilesPath}/config/zsh/git/alias.zsh
+          # Git aliases and helpers from prezto's git module alone; the
+          # prezto framework itself is not loaded.
+          autoload -Uz ${preztoGit}/functions/[^_]*(N.:t)
+          source ${preztoGit}/alias.zsh
 
           # History search from vi normal mode with k/j.
           bindkey -M vicmd 'k' history-substring-search-up
