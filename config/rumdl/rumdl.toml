@@ -11,6 +11,8 @@ enable = [
   "MD022", # heading-blank-lines
   "MD029", # ordered-list-style
   "MD030", # space-after-list-markers
+  "MD031", # heading-blank-lines: heading next to a code fence
+  "MD032", # heading-blank-lines: heading next to a list
   "MD039", # remove-link-spacing
   "MD047", # line-break-at-document-end
   "MD049", # emphasis-style
