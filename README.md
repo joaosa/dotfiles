@@ -351,7 +351,6 @@ cannot be invoked.
 │       ├── default.nix    # Home Manager composer (platform-aware homeDir)
 │       ├── common.nix     # Cross-platform files, shell, packages, services
 │       ├── darwin.nix     # macOS-only files and packages (guarded)
-│       ├── linux.nix      # Linux-only home config (stub)
 │       └── qwen3-asr.nix  # Fixed-output ASR model fetches
 ├── Makefile               # Task runner
 └── config/                # Dotfile source tree linked by Home Manager
@@ -385,7 +384,7 @@ cannot be invoked.
 
 ### Modularity
 
-- Per-host (`mkHost` + `nix/hosts/`) and per-platform (`home/{common,darwin,linux}`) splits keep a second host cheap to add
+- Per-host (`mkHost` + `nix/hosts/`) and per-platform (`home/{common,darwin}`) splits keep a second host cheap to add
 - Local package derivations live under `nix/packages/` when nixpkgs does not provide the exact tool/version needed
 
 ## Version Management

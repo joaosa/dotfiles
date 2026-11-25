@@ -13,7 +13,6 @@ in
   imports = [
     ./common.nix
     ./darwin.nix
-    ./linux.nix
   ];
 
   home = {
