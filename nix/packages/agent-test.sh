@@ -181,10 +181,13 @@ for profile in fleet audit; do
     (.runArgs | index("--cap-drop=ALL")) != null
     and .containerEnv.AGENT_ENABLE_FIREWALL == "1"
     and (.mounts | any(contains("-" + $p + "-claude-")))
+    and (.mounts | any(contains("-" + $p + "-bashhistory-") and contains("target=/commandhistory,")))
     and (.mounts | any(contains("/workspace/.git,type=bind,readonly"))) == ($p == "audit")
     and (.mounts | any(contains("ssh-auth.sock"))) == ($p == "fleet")
     and (.containerEnv.CLAUDE_BYPASS_PERMISSIONS == "1") == ($p == "fleet")
-    and has("remoteEnv") == ($p == "fleet")
+    and (.containerEnv.SSH_AUTH_SOCK == "/run/host-services/ssh-auth.sock") == ($p == "fleet")
+    and (.remoteEnv.CLAUDE_CODE_OAUTH_TOKEN == "${localEnv:CLAUDE_CODE_OAUTH_TOKEN:}") == ($p == "fleet")
+    and (.remoteEnv.CODEX_API_KEY == "${localEnv:CODEX_API_KEY:}") == ($p == "fleet")
   ' "$HOME/.cache/agent-devcontainer/$profile/devcontainer.json" >/dev/null ||
     fail "$profile config lost a shared or profile-specific setting"
 done
