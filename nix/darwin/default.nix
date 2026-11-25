@@ -12,6 +12,7 @@
   imports = [
     ./defaults.nix
     ./homebrew.nix
+    ./netbird.nix
     ./tailscale.nix
   ];
 
