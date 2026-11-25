@@ -53,9 +53,9 @@ results, and the next step. Avoid mandatory planning files for small tasks.
 
 # Roborev
 
-Before handing back a change in any Git repository, get it through a roborev
-review, unasked. Skip this only if roborev launched you, is not installed, or
-its daemon fails; say which.
+Before handing back a committed change in any Git repository, get it through a
+roborev review, unasked. Skip this only if roborev launched you, is not
+installed, or its daemon fails; say which.
 
 1. Check: if `.roborev.toml` sets an agent, provider or server other than my
    defaults, ask before each review or commit.
