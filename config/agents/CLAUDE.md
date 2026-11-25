@@ -60,8 +60,8 @@ its daemon fails; say which.
 1. Check: if `.roborev.toml` sets an agent, provider or server other than my
    defaults, ask before each review or commit.
 2. Submit:
-   - Uncommitted: `roborev review --dirty --wait`. Do not commit just to review.
-     It sends the whole working tree, including changes that are not yours.
+   - Uncommitted: no review. Never run `roborev review --dirty`, and do not
+     commit just to review. Report that the change is unreviewed.
    - Committed: `roborev job wait` picks up the post-commit hook's job for HEAD.
      If there is none, run `roborev review --wait`. If the hook is missing
      and step 1 needed no approval, add it with `roborev hook install`.
