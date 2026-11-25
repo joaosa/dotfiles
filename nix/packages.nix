@@ -20,6 +20,7 @@ in
   pkgs.ansible
   pkgs.asciinema
   pkgs.asciinema-agg
+  (import ./packages/azure-cli.nix { inherit pkgs; })
   pkgs.bacon
   pkgs.bash
   pkgs.bat
