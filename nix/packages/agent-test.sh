@@ -175,6 +175,19 @@ not_called "colima status"
 not_called "--remove-existing-container"
 not_called "claude-profile="
 [[ -f "$HOME/.cache/agent-devcontainer/fleet/devcontainer.json" ]] || fail "fleet config not staged"
+# Both profiles keep the shared hardening; only fleet gets credentials.
+for profile in fleet audit; do
+  jq -e --arg p "$profile" '
+    (.runArgs | index("--cap-drop=ALL")) != null
+    and .containerEnv.AGENT_ENABLE_FIREWALL == "1"
+    and (.mounts | any(contains("-" + $p + "-claude-")))
+    and (.mounts | any(contains("/workspace/.git,type=bind,readonly"))) == ($p == "audit")
+    and (.mounts | any(contains("ssh-auth.sock"))) == ($p == "fleet")
+    and (.containerEnv.CLAUDE_BYPASS_PERMISSIONS == "1") == ($p == "fleet")
+    and has("remoteEnv") == ($p == "fleet")
+  ' "$HOME/.cache/agent-devcontainer/$profile/devcontainer.json" >/dev/null ||
+    fail "$profile config lost a shared or profile-specific setting"
+done
 
 CWD="$org/repo/sub" expect 0 "" -- fleet --alt -- claude --resume
 called "devcontainer up --workspace-folder $org"
