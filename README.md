@@ -252,6 +252,10 @@ check the findings against the code, fix or answer them, and resubmit until the
 review passes or the guidance's stop conditions apply. Reviews through the local daemon and the default agent in
 `~/.roborev/config.toml` are exempt from the outbound-data rule.
 
+roborev rewrites that file itself, so activation sets only the chosen keys in
+place (default agent, Claude command, `review_min_severity = "medium"` so
+low-only findings pass) and leaves everything else, including secrets, local.
+
 Public web requests containing no private or identifying data do not have a blanket
 Claude permission prompt. The shared outbound-data rule still requires approval for
 each request containing protected data, including web queries. Shell commands and
