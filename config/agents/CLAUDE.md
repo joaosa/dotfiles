@@ -71,8 +71,9 @@ installed, or its daemon fails; say which.
    - Wrong: `roborev job comment --job <id> "<evidence>"`, no code change.
    - Outside your task: leave it and report it.
 4. Repeat from step 1 after each fix, until the verdict is pass. Stop early and
-   report when a review leaves nothing in your task to fix, a fixed finding returns,
-   the verdict is `unable_to_review`, or five rounds have run.
+   report when a review leaves nothing in your task to fix, only low-severity or
+   implausible corner cases remain (list them as known limitations), a fixed
+   finding returns, the verdict is `unable_to_review`, or three rounds have run.
 5. Close each failed job you fixed or answered with `roborev job close <id>`,
    then report the final job ID and verdict.
 
