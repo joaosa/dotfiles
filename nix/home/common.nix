@@ -328,20 +328,24 @@ in
       # roborev rewrites config.toml (replacing any symlink), so set chosen keys in place.
       roborevConfig = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
         target="${homeDir}/.roborev/config.toml"
-        tmp="$target.hm-config"
         /bin/mkdir -p "${homeDir}/.roborev"
         [ -e "$target" ] || /usr/bin/install -m 600 /dev/null "$target"
+        # mktemp files are 0600; the live file is swapped in one rename.
+        staged=$(/usr/bin/mktemp "$target.hm-config.XXXXXX")
+        next=$(/usr/bin/mktemp "$target.hm-config.XXXXXX")
+        /bin/cat "$target" > "$staged"
         set_roborev() {
-          if ${pkgs.toml-cli}/bin/toml set "$target" "$1" "$2" > "$tmp"; then
-            /usr/bin/cmp -s "$tmp" "$target" || /bin/cat "$tmp" > "$target"
-          else
-            echo "Skipping $1: could not parse $target" >&2
-          fi
-          /bin/rm -f "$tmp"
+          ${pkgs.toml-cli}/bin/toml set "$staged" "$1" "$2" > "$next" \
+            && /bin/cat "$next" > "$staged"
         }
-        set_roborev default_agent codex
-        set_roborev claude_code_cmd claude-alt
-        set_roborev review_min_severity medium
+        if set_roborev default_agent codex \
+          && set_roborev claude_code_cmd claude-alt \
+          && set_roborev review_min_severity medium; then
+          /usr/bin/cmp -s "$staged" "$target" || /bin/mv "$staged" "$target"
+        else
+          echo "Skipping roborev config: could not parse $target" >&2
+        fi
+        /bin/rm -f "$staged" "$next"
       '';
 
       # Keep existing per-path choices (including re-enables) and add only
