@@ -54,6 +54,8 @@ in
   pkgs.curl
   pkgs.delta
   pkgs.delve
+  # Runtime for Slack-hosted apps, driven by the `slack` CLI below.
+  pkgs.deno
   # devcontainer CLI, driven by the pinned `devc` wrapper below.
   (pkgs.devcontainer.override { inherit nodejs; })
   pkgs.dive
@@ -161,6 +163,7 @@ in
   (pkgs.callPackage ./packages/qpdf.nix { })
   (pkgs.callPackage ./packages/qwen-asr-cli.nix { })
   (pkgs.callPackage ./packages/serena.nix { })
+  (pkgs.callPackage ./packages/slack-cli.nix { })
 
   (pkgs.google-cloud-sdk.withExtraComponents [
     pkgs.google-cloud-sdk.components.gke-gcloud-auth-plugin
