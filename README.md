@@ -333,9 +333,10 @@ from an audit container therefore cannot plant Git hooks in trusted checkouts
 or sign with the host's keys. `agent audit` starts the VM on demand without
 making it the active Docker context, and `agent` addresses each VM by its
 socket instead of trusting that context. The first audit launch builds the
-image again, since the VMs do not share a layer cache. Audit containers and
-login volumes created before this split stay on the default VM: remove them
-there with `docker rm`, and expect a fresh login in the audit VM. The separation covers
+image again, since the VMs do not share a layer cache. Audit containers
+created before this split stay on the default VM: stop and remove them there
+with `docker stop` and `docker rm`. Their named login volumes remain until you
+drop them with `docker volume rm`, and the audit VM starts with a fresh login. The separation covers
 the filesystem, the SSH agent and the kernel; network egress is still limited
 by the in-container firewall only. Stop the VM with
 `colima stop --profile audit`.

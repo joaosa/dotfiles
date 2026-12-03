@@ -43,6 +43,14 @@ case "$1" in
     [[ "${COLIMA_SSH_RC:-0}" == 0 ]] || exit "$COLIMA_SSH_RC"
     profile="$3"
     shift 4
+    if [[ "$1" == mount && "$profile" == audit ]]; then
+      echo "a on $HOME/sandbox/audit type virtiofs (rw,relatime)"
+      echo "b on $HOME/.cache/agent-devcontainer/audit type virtiofs (${AUDIT_CACHE_MODE:-ro},relatime)"
+      echo "c on $HOME/.claude-shared/skills type virtiofs (ro,relatime)"
+      echo "vz-rosetta on /mnt/lima-rosetta type virtiofs (rw,relatime)"
+      [[ -z "${AUDIT_EXTRA_MOUNT:-}" ]] || echo "d on $HOME/sandbox type virtiofs (rw,relatime)"
+      exit 0
+    fi
     # The stub runs probes locally, where every host path exists; the audit VM
     # sees none of the paths it must hide unless AUDIT_LEAK is set.
     [[ "$1" == sh && "$profile" == audit && "$3" != '\''test ! -e "$1"'\'' && -z "${AUDIT_LEAK:-}" ]] && exec "${@:1:6}"
@@ -69,6 +77,7 @@ if [[ "$1" == exec ]]; then
 fi
 exit 0'
 stub docker 'echo "docker $* | host=${DOCKER_HOST:-} ctx=${DOCKER_CONTEXT:-}" >>"$LOG"
+[[ -n "${DOCKER_DOWN:-}" && "${DOCKER_HOST:-}" == *"/$DOCKER_DOWN/"* ]] && exit 1
 case "$1" in
   info) exit "${DOCKER_INFO_RC:-0}" ;;
   stop) exit "${DOCKER_STOP_RC:-0}" ;;
@@ -307,6 +316,13 @@ not_called "devcontainer up"
 # A VM that shares trusted paths, or one with no managed config, is refused.
 AUDIT_VM_STATUS=Running AUDIT_LEAK=1 expect 1 "the audit VM can see trusted checkouts" -- audit "$audited"
 not_called "devcontainer up"
+# So is one whose host mounts are wider, or more writable, than the allowlist.
+AUDIT_VM_STATUS=Running AUDIT_EXTRA_MOUNT=1 expect 1 "host mounts differ from its managed colima.yaml" -- audit "$audited"
+not_called "devcontainer up"
+AUDIT_VM_STATUS=Running AUDIT_CACHE_MODE=rw expect 1 "host mounts differ from its managed colima.yaml" -- audit "$audited"
+not_called "devcontainer up"
+AUDIT_VM_STATUS=Running COLIMA_SSH_RC=255 expect 1 "" -- audit "$audited"
+not_called "devcontainer up"
 rm "$HOME/.colima/audit/colima.yaml"
 expect 1 "audit colima config missing" -- audit "$audited"
 not_called "colima start"
@@ -330,6 +346,11 @@ not_called "$default_host"
 called "$audit_host"
 COLIMA_LIST_RC=1 expect 1 "could not query the default Colima VM" -- ls
 not_called "docker ps"
+# A failing default daemon is reported without hiding the audit VM.
+AUDIT_VM_STATUS=Running DOCKER_DOWN=default expect 1 "could not list containers in the default VM" -- ls
+has "audit VM:"
+called "docker ps -a --filter label=agent.devcontainer.profile --format table {{.ID}}"
+called "$audit_host"
 DOCKER_PS=c1 CWD="$org/repo" expect 0 "stopped 1" -- stop
 called "--filter label=agent.devcontainer.org=acme"
 called "docker stop c1"
@@ -346,6 +367,9 @@ called "docker stop c1 | $audit_host"
 not_called "$default_host"
 DOCKER_PS=c1 COLIMA_LIST_RC=1 expect 1 "could not query the default Colima VM" -- stop --all
 not_called "docker stop"
+DOCKER_PS=c1 AUDIT_VM_STATUS=Running DOCKER_DOWN=default expect 1 "could not list containers in the default VM" -- stop --all
+called "docker stop c1 | $audit_host"
+has "stopped 1"
 expect 0 "no agent containers" -- stop acme
 
 # Transport failures must not look like empty container lists or start a session.
@@ -378,10 +402,11 @@ has "1 check(s) failed"
 # A running audit VM is checked for the things it must not share.
 AUDIT_VM_STATUS=Running expect 1 "1 check(s) failed" -- doctor
 has "ok    audit Docker daemon reachable"
-has "ok    audit VM mounts $HOME/sandbox/audit"
+has "ok    audit VM shares only its allowed mounts"
 has "ok    org checkouts hidden from the audit VM"
 has "ok    host ~/.ssh hidden from the audit VM"
 has "ok    no SSH agent socket in the audit VM"
+AUDIT_VM_STATUS=Running AUDIT_EXTRA_MOUNT=1 expect 1 "FAIL  audit VM shares only its allowed mounts" -- doctor
 AUDIT_VM_STATUS=Running VM_HIDES_RC=1 expect 1 "FAIL  org checkouts hidden from the audit VM" -- doctor
 has "FAIL  no SSH agent socket in the audit VM"
 COLIMA_LIST_RC=1 expect 1 "FAIL  audit VM state readable" -- doctor

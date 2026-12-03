@@ -162,6 +162,18 @@ vm_listable() {
   [[ "$status" == Running ]]
 }
 
+# The audit VM must share exactly these host paths, in these modes. Compare
+# what the VM reports, so one started from another config is caught; the
+# Rosetta share is not a host path.
+audit_mounts_ok() {
+  local got want
+  got="$(colima ssh --profile audit -- mount 2>/dev/null \
+    | awk '$5 == "virtiofs" && $1 != "vz-rosetta" { print $3, substr($6, 2, 2) }' | LC_ALL=C sort)" || return 1
+  want="$(printf '%s\n' "$HOME/.cache/agent-devcontainer/audit ro" "$HOME/.claude-shared/skills ro" \
+    "$AUDIT_ROOT rw" | LC_ALL=C sort)"
+  [[ "$got" == "$want" ]]
+}
+
 preflight() {
   require_commands devcontainer colima docker "$@"
   if ! vm_running; then
@@ -308,6 +320,8 @@ launch() {
     5) { echo "the audit VM can see trusted checkouts, ~/.ssh or the SSH agent; stop it with: colima stop --profile audit" >&2; return 1; } ;;
     *) { echo "workspace not mounted in the $VM Colima VM (see its colima.yaml mounts): $dir" >&2; return 1; } ;;
   esac
+  [[ "$profile" != audit ]] || audit_mounts_ok \
+    || { echo "the audit VM's host mounts differ from its managed colima.yaml; stop it with: colima stop --profile audit" >&2; return 1; }
   config="$(stage "$profile")" || return 1
 
   # devcontainerId hashes the id-labels, so the account label isolates the volumes too.
@@ -478,22 +492,23 @@ cmd_audit() {
 cmd_ls() {
   (($# == 0)) || die "usage: $LS_USAGE"
   require_commands colima docker
-  local vm
+  local vm rc=0
   for vm in default audit; do
     use_vm "$vm"
-    # Each VM is listed on its own, so a stopped one never hides the other.
+    # Each VM is handled on its own, so a stopped or failing one never hides the other.
     vm_listable || { echo "$vm VM not running" >&2; continue; }
     [[ "$vm" == default ]] || echo "audit VM:"
     docker ps -a --filter label=agent.devcontainer.profile \
       --format 'table {{.ID}}\t{{.Label "agent.devcontainer.profile"}}\t{{.Label "agent.devcontainer.org"}}\t{{.Status}}\t{{.Label "devcontainer.local_folder"}}' \
-      || die "could not list containers; run agent doctor"
+      || { echo "could not list containers in the $vm VM; run agent doctor" >&2; rc=1; }
   done
+  return "$rc"
 }
 
 cmd_stop() {
   (($# <= 1)) || die "usage: $STOP_USAGE"
   require_commands colima docker
-  local listing vm total=0
+  local listing vm total=0 rc=0
   # Orgs only have fleet containers; --all also covers a running audit VM.
   local -a ids=() filters=() vms=(default audit)
   if [[ "${1:-}" != --all ]]; then
@@ -506,14 +521,17 @@ cmd_stop() {
   for vm in "${vms[@]}"; do
     use_vm "$vm"
     vm_listable || continue
-    listing=$(containers "${filters[@]}") || die "could not list containers; run agent doctor"
+    listing=$(containers "${filters[@]}") \
+      || { echo "could not list containers in the $vm VM; run agent doctor" >&2; rc=1; continue; }
     [[ -n "$listing" ]] || continue
     mapfile -t ids <<<"$listing"
-    docker stop "${ids[@]}" >/dev/null || die "could not stop containers; run agent doctor"
+    docker stop "${ids[@]}" >/dev/null \
+      || { echo "could not stop containers in the $vm VM; run agent doctor" >&2; rc=1; continue; }
     total=$((total + ${#ids[@]}))
   done
-  ((total)) || { echo "no agent containers to stop" >&2; return 0; }
-  echo "stopped $total container(s)" >&2
+  ((total == 0)) || echo "stopped $total container(s)" >&2
+  ((rc == 0)) || exit 1
+  ((total)) || echo "no agent containers to stop" >&2
 }
 
 # Value of a top-level `key: value` line in colima.yaml.
@@ -592,7 +610,7 @@ cmd_doctor() {
   else
     local fix="fix the audit colima.yaml, then colima stop --profile audit"
     check "audit Docker daemon reachable|colima status --profile audit" docker info
-    check "audit VM mounts $AUDIT_ROOT|$fix" colima ssh --profile audit -- test -d "$AUDIT_ROOT"
+    check "audit VM shares only its allowed mounts|$fix" audit_mounts_ok
     check "org checkouts hidden from the audit VM|$fix" vm_hides "$ORGS_ROOT"
     check "host ~/.ssh hidden from the audit VM|$fix" vm_hides "$HOME/.ssh"
     check "no SSH agent socket in the audit VM|$fix" vm_hides "$AGENT_SOCK"
