@@ -9,11 +9,11 @@
 # browser app, so this pins the official release binary.
 stdenvNoCC.mkDerivation (finalAttrs: {
   pname = "roborev-bin";
-  version = "0.75.0";
+  version = "0.76.0";
 
   src = fetchurl {
     url = "https://github.com/kenn-io/roborev/releases/download/v${finalAttrs.version}/roborev_${finalAttrs.version}_darwin_arm64.tar.gz";
-    hash = "sha256-aROxlc5S2NjcwrqW93u9MYyryRX7UU0sc6L8QEeWRNc=";
+    hash = "sha256-9AIajoMw+mvbWWM8MiWBNeBFUfI20J/9twRNAPJUL7U=";
   };
 
   sourceRoot = ".";
