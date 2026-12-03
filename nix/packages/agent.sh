@@ -4,6 +4,7 @@
 ORGS_ROOT="$HOME/$AGENT_ORGS_SUBDIR"
 SIGNING_KEY="$HOME/.ssh/id_ed25519"
 AGENT_SOCK=/run/host-services/ssh-auth.sock
+AUDIT_ROOT="$HOME/sandbox/audit"
 CODEX_SERVICE=codex-api-key
 FLEET_USAGE="agent fleet [--rebuild] [--no-update] [--alt | -p <profile>] [<org>] [-- <cmd>...]"
 TRUST_USAGE="agent trust [<org>]"
@@ -46,12 +47,13 @@ EOF
       printf 'usage: %s\n\n' "$AUDIT_USAGE"
       cat <<'EOF'
 Open an isolated container for one repository; default to the current directory.
-A URL is cloned into ~/sandbox/audit. Local targets must be Git checkouts.
+Audits run in their own VM, which shares only ~/sandbox/audit with the host.
+A URL is cloned there; local targets must be Git checkouts under it.
 Host AI/API credentials and the SSH agent are not forwarded; log in inside.
 Without a command, open zsh. Pass agent arguments after --.
 
 Example:
-  agent audit . -- codex
+  agent audit https://github.com/org/repo -- codex
 EOF
       ;;
     trust)
@@ -78,7 +80,7 @@ EOF
       cat <<'EOF'
 
 fleet   Open a trusted org's container; keep your current directory within it.
-audit   Open an isolated repo container; defaults to the current directory.
+audit   Open an isolated repo container in its own VM; takes a URL.
 trust   Accept reviewed Git hook/config changes for an org.
 ls      List agent containers, including stopped ones.
 stop    Stop an org's containers, or every agent container with --all.
@@ -96,7 +98,7 @@ Examples (run from a repository):
   agent fleet -- codex
   agent fleet -- codex resume
   agent fleet -- codex resume --last
-  agent audit . -- codex
+  agent audit https://github.com/org/repo -- codex
 EOF
       ;;
     *) die "unknown help command: $1"$'\n'"usage: agent help [fleet|audit|trust|ls|stop|doctor]" ;;
@@ -123,33 +125,54 @@ timing() {
   phase_started="$now"
 }
 
-# list avoids status's extra VM probes; select the same default profile used
-# by colima start/ssh. Other profiles must not change its running state.
+# Fleet runs in the default Colima VM, audit in its own. use_vm pins every
+# later colima, docker and devcontainer call to one of them: colima start
+# re-points the active Docker context, so the ambient one is never trusted.
+VM=default
+use_vm() {
+  VM="$1"
+  export DOCKER_HOST="unix://$HOME/.colima/$VM/docker.sock"
+  unset DOCKER_CONTEXT
+}
+
+# list avoids status's extra VM probes. Other profiles must not change the
+# selected VM's running state.
 colima_vm() {
-  colima list --json 2>/dev/null | jq -sce '[.[] | select(.name == "default")] | if length == 1 then .[0] else empty end'
+  colima list --json 2>/dev/null | jq -sce --arg vm "$VM" '[.[] | select(.name == $vm)] | if length == 1 then .[0] else empty end'
+}
+
+vm_running() {
+  local vm
+  vm="$(colima_vm)" && [[ "$(jq -r .status <<<"$vm")" == Running ]]
 }
 
 preflight() {
   require_commands devcontainer colima docker "$@"
-  local vm
-  if ! vm="$(colima_vm)" || [[ "$(jq -r .status <<<"$vm")" != Running ]]; then
-    colima start --ssh-agent || die "could not start Colima; run agent doctor"
+  if ! vm_running; then
+    if [[ "$VM" == audit ]]; then
+      # Never the SSH agent, and never the active Docker context.
+      colima start --profile audit --activate=false --ssh-agent=false \
+        || die "could not start the audit Colima VM; run agent doctor"
+    else
+      colima start --ssh-agent || die "could not start Colima; run agent doctor"
+    fi
   fi
   docker info &>/dev/null || die "Docker daemon unreachable; check the Docker context and run agent doctor"
   timing "VM readiness"
 }
 
-# put <src> <dst>: install a staged file, never through a symlink.
+# put <src> <dst>: install a staged file, never through a symlink. An
+# unchanged file keeps its inode: audit binds some into running containers.
 put() {
   [[ ! -L "$2" ]] || { echo "refusing symlinked staged file: $2" >&2; return 1; }
+  [[ -f "$2" ]] && cmp -s -- "$1" "$2" && return 0
   install -m0644 "$1" "$2"
 }
 
-# Stage the trusted templates outside the checkout; prints the config path.
-stage() {
-  local profile="$1" cache="$HOME/.cache" p file
-  local dir="$cache/agent-devcontainer/$profile"
-  for p in "$cache" "${dir%/*}" "$dir"; do
+# owned_dirs <path>...: create each directory, or require an owned real one.
+owned_dirs() {
+  local p
+  for p in "$@"; do
     [[ ! -L "$p" ]] || { echo "refusing symlinked agent cache path: $p" >&2; return 1; }
     if [[ -e "$p" ]]; then
       [[ -d "$p" && -O "$p" ]] || { echo "agent cache path is not an owned directory: $p" >&2; return 1; }
@@ -157,10 +180,26 @@ stage() {
       mkdir "$p" || return 1
     fi
   done
+}
+
+# Stage the trusted templates outside the checkout; prints the config path.
+stage() {
+  local profile="$1" cache="$HOME/.cache" file
+  local dir="$cache/agent-devcontainer/$profile" share="$AGENT_DEVC/share/agent-devcontainer"
+  owned_dirs "$cache" "${dir%/*}" "$dir" || return 1
   for file in "${AGENT_TEMPLATE_FILES[@]}"; do
-    put "$AGENT_DEVC/share/agent-devcontainer/$file" "$dir/$file" || return 1
+    put "$share/$file" "$dir/$file" || return 1
   done
-  put "$AGENT_DEVC/share/agent-devcontainer/$profile.devcontainer.json" "$dir/devcontainer.json" || return 1
+  put "$share/$profile.devcontainer.json" "$dir/devcontainer.json" || return 1
+  if [[ "$profile" == audit ]]; then
+    # The audit VM cannot see the dotfiles checkout, so its container binds
+    # these store copies in place of DOTFILES_PATH.
+    local dotfiles="$dir/dotfiles"
+    owned_dirs "$dotfiles" "$dotfiles/config" "$dotfiles/config/git" "$dotfiles/config/agents" || return 1
+    for file in config/git/gitconfig config/agents/CLAUDE.md; do
+      put "$share/dotfiles/$file" "$dotfiles/$file" || return 1
+    done
+  fi
   printf '%s\n' "$dir/devcontainer.json"
 }
 
@@ -239,12 +278,12 @@ launch() {
 
   # One VM round-trip: Docker binds an unmounted source as an empty dir.
   # shellcheck disable=SC2016
-  colima ssh -- sh -c 'test -d "$1" || exit 3; [ -z "$2" ] || test -S "$2" || exit 4' _ \
+  colima ssh --profile "$VM" -- sh -c 'test -d "$1" || exit 3; [ -z "$2" ] || test -S "$2" || exit 4' _ \
     "$dir" "$([[ "$profile" == fleet ]] && echo "$AGENT_SOCK")" &>/dev/null || rc=$?
   case "$rc" in
     0) ;;
     4) { echo "colima has no SSH agent socket; run: colima stop && colima start --ssh-agent" >&2; return 1; } ;;
-    *) { echo "workspace not mounted in the Colima VM (see colima.yaml mounts): $dir" >&2; return 1; } ;;
+    *) { echo "workspace not mounted in the $VM Colima VM (see its colima.yaml mounts): $dir" >&2; return 1; } ;;
   esac
   config="$(stage "$profile")" || return 1
 
@@ -274,6 +313,7 @@ launch() {
     AGENT_ORG="$(org_of "$dir")"
     export AGENT_ORG
     if [[ "$profile" == audit ]]; then
+      export DOTFILES_PATH="${config%/*}/dotfiles"
       unset CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN
       unset OPENAI_API_KEY CODEX_API_KEY AGENT_CLAUDE_PROFILE
     else
@@ -374,9 +414,11 @@ cmd_fleet() {
   exit "$rc"
 }
 
-# Per-repository containers with no host credentials or SSH agent.
+# Per-repository containers with no host credentials or SSH agent, in a VM
+# that shares only AUDIT_ROOT with the host.
 cmd_audit() {
-  local target="." dir
+  local target="." dir root
+  use_vm audit
   if [[ $# -gt 0 && "$1" != -- ]]; then
     [[ "$1" != -* ]] || die "usage: $AUDIT_USAGE"
     target="$1"
@@ -394,9 +436,16 @@ cmd_audit() {
     [[ ! -L "$target" ]] || die "refusing symlinked target: $target"
     dir="$(realpath -m -- "$target")"
     [[ -d "$dir" && ! -L "$dir" ]] || die "no safe directory: $dir"
+    [[ ! -L "$AUDIT_ROOT" ]] || die "refusing symlinked audit root: $AUDIT_ROOT"
+    root="$(realpath -m -- "$AUDIT_ROOT")"
+    [[ "$dir" == "$root/"* ]] \
+      || die "audit runs in its own VM, which shares only ~/sandbox/audit; not under it: $dir"$'\n'"Pass the repository URL instead: agent audit <url>"
     [[ -d "$dir/.git" ]] || die "not a git checkout (audit mounts .git read-only): $dir"
   fi
 
+  # The VM mounts the staged templates, so they must exist before it starts.
+  require_commands devcontainer colima docker
+  stage audit >/dev/null || exit 1
   preflight
   echo "Audit profile: no host AI/API credentials or SSH agent are forwarded." >&2
   echo "Use 'codex login --device-auth' or interactive Claude login inside this isolated container." >&2
@@ -406,27 +455,44 @@ cmd_audit() {
 cmd_ls() {
   (($# == 0)) || die "usage: $LS_USAGE"
   require_commands docker
-  docker ps -a --filter label=agent.devcontainer.profile \
-    --format 'table {{.ID}}\t{{.Label "agent.devcontainer.profile"}}\t{{.Label "agent.devcontainer.org"}}\t{{.Status}}\t{{.Label "devcontainer.local_folder"}}' \
-    || die "could not list containers; run agent doctor"
+  local vm
+  for vm in default audit; do
+    use_vm "$vm"
+    # The audit VM runs on demand; a stopped one has nothing to list.
+    if [[ "$vm" == audit ]]; then
+      vm_running || continue
+      echo "audit VM:"
+    fi
+    docker ps -a --filter label=agent.devcontainer.profile \
+      --format 'table {{.ID}}\t{{.Label "agent.devcontainer.profile"}}\t{{.Label "agent.devcontainer.org"}}\t{{.Status}}\t{{.Label "devcontainer.local_folder"}}' \
+      || die "could not list containers; run agent doctor"
+  done
 }
 
 cmd_stop() {
   (($# <= 1)) || die "usage: $STOP_USAGE"
   require_commands docker
-  local listing
-  local -a ids=() filters=()
+  local listing vm total=0
+  # Orgs only have fleet containers; --all also covers a running audit VM.
+  local -a ids=() filters=() vms=(default audit)
   if [[ "${1:-}" != --all ]]; then
     local org="${1:-}"
     [[ -n "$org" ]] || org="$(infer_org)"
     fleet_dir "$org" >/dev/null
     filters+=("agent.devcontainer.org=$org")
+    vms=(default)
   fi
-  listing=$(containers "${filters[@]}") || die "could not list containers; run agent doctor"
-  [[ -n "$listing" ]] || { echo "no agent containers to stop" >&2; return 0; }
-  mapfile -t ids <<<"$listing"
-  docker stop "${ids[@]}" >/dev/null || die "could not stop containers; run agent doctor"
-  echo "stopped ${#ids[@]} container(s)" >&2
+  for vm in "${vms[@]}"; do
+    use_vm "$vm"
+    [[ "$vm" == default ]] || vm_running || continue
+    listing=$(containers "${filters[@]}") || die "could not list containers; run agent doctor"
+    [[ -n "$listing" ]] || continue
+    mapfile -t ids <<<"$listing"
+    docker stop "${ids[@]}" >/dev/null || die "could not stop containers; run agent doctor"
+    total=$((total + ${#ids[@]}))
+  done
+  ((total)) || { echo "no agent containers to stop" >&2; return 0; }
+  echo "stopped $total container(s)" >&2
 }
 
 # Value of a top-level `key: value` line in colima.yaml.
@@ -464,7 +530,7 @@ cmd_doctor() {
   }
   # Negate the file test inside the VM, so a failed SSH connection is a failure.
   # shellcheck disable=SC2016
-  ssh_hidden() { colima ssh -- sh -c 'test ! -e "$1"' _ "$HOME/.ssh"; }
+  vm_hides() { colima ssh --profile "$VM" -- sh -c 'test ! -e "$1"' _ "$1"; }
 
   check "devcontainer CLI installed" command -v devcontainer
   check "colima installed" command -v colima
@@ -476,12 +542,12 @@ cmd_doctor() {
   [[ -r "$config" ]] || report 1 "colima config readable: $config"
 
   local vm location mounts
-  if ! vm="$(colima_vm)" || [[ "$(jq -r .status <<<"$vm")" != Running ]]; then
+  if ! vm_running || ! vm="$(colima_vm)"; then
     report 1 "colima VM running|colima start --ssh-agent"
   else
     report 0 "colima VM running"
     check "VM resources match colima.yaml|restart colima after changing them" vm_resources_match "$vm"
-    if mounts="$(colima ssh -- mount 2>/dev/null | awk '$5 == "virtiofs" { print $3 }')"; then
+    if mounts="$(colima ssh --profile default -- mount 2>/dev/null | awk '$5 == "virtiofs" { print $3 }')"; then
       while read -r location; do
         location="${location/#\~/$HOME}"
         check "VM mounts $location|restart colima after changing mounts" grep -qxF -- "$location" <<<"$mounts"
@@ -489,9 +555,25 @@ cmd_doctor() {
     else
       report 1 "VM mount list readable|check colima ssh connectivity"
     fi
-    check "host ~/.ssh hidden from the VM|drop it from the colima.yaml mounts" ssh_hidden
-    check "SSH agent socket forwarded into the VM|colima stop && colima start --ssh-agent" colima ssh -- test -S "$AGENT_SOCK"
+    check "host ~/.ssh hidden from the VM|drop it from the colima.yaml mounts" vm_hides "$HOME/.ssh"
+    check "SSH agent socket forwarded into the VM|colima stop && colima start --ssh-agent" colima ssh --profile default -- test -S "$AGENT_SOCK"
   fi
+
+  # The audit VM starts on demand, so a stopped one is not a failure.
+  [[ -r "$HOME/.colima/audit/colima.yaml" ]] \
+    || report 1 "audit colima config readable: $HOME/.colima/audit/colima.yaml"
+  use_vm audit
+  if ! vm_running; then
+    echo "skip  audit VM not running; agent audit starts it"
+  else
+    local fix="fix the audit colima.yaml, then colima stop --profile audit"
+    check "audit Docker daemon reachable|colima status --profile audit" docker info
+    check "audit VM mounts $AUDIT_ROOT|$fix" colima ssh --profile audit -- test -d "$AUDIT_ROOT"
+    check "org checkouts hidden from the audit VM|$fix" vm_hides "$ORGS_ROOT"
+    check "host ~/.ssh hidden from the audit VM|$fix" vm_hides "$HOME/.ssh"
+    check "no SSH agent socket in the audit VM|$fix" vm_hides "$AGENT_SOCK"
+  fi
+  use_vm default
   check "signing key loaded in ssh-agent|agent fleet loads it on launch" signing_key_loaded
 
   # Optional secrets, so only warn; without -w they are never read.
@@ -507,6 +589,7 @@ cmd_doctor() {
   ((failures == 0)) || die "$failures check(s) failed"
 }
 
+use_vm default
 subcommand="${1:-}"
 shift $(($# > 0))
 # Only a standalone help flag belongs to the launcher. Arguments after --

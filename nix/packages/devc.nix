@@ -127,6 +127,9 @@ stdenvNoCC.mkDerivation {
         lib.mapAttrsToList (name: value: "--replace-fail '@${name}@' '${value}'") dockerArgs
       )
     }
+    # Copies the audit container binds; its VM cannot see the live checkout.
+    install -Dm0644 ${../../config/git/gitconfig} "$templates/dotfiles/config/git/gitconfig"
+    install -Dm0644 ${../../config/agents/CLAUDE.md} "$templates/dotfiles/config/agents/CLAUDE.md"
     ${lib.concatStrings (
       lib.mapAttrsToList (profile: domains: ''
         ${python3}/bin/python3 -m json.tool ${profileJSON profile domains} "$templates/${profile}.devcontainer.json"

@@ -12,7 +12,7 @@ _agent() {
   profiles=(@PROFILES@)
   subcommands=(
     'fleet:shared container for a trusted org'
-    'audit:isolated container for an untrusted repo'
+    'audit:isolated container, in its own VM, for an untrusted repo'
     'trust:accept reviewed .git changes in an org'
     'ls:list agent containers'
     'stop:stop an org'"'"'s containers'

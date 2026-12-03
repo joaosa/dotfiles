@@ -4,6 +4,7 @@
   writeTextDir,
   symlinkJoin,
   coreutils,
+  diffutils,
   gawk,
   gnugrep,
   gnused,
@@ -24,6 +25,7 @@ let
     name = "agent";
     runtimeInputs = [
       coreutils
+      diffutils
       gawk
       gnugrep
       gnused

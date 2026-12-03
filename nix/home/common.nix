@@ -33,6 +33,11 @@ let
       # so activation never aborts on a clobber collision.
       force = true;
     };
+    # The separate VM `agent audit` runs in.
+    ".colima/audit/colima.yaml" = {
+      source = link "config/colima/audit.yaml";
+      force = true;
+    };
     ".config/alacritty/alacritty.toml".source = link "config/alacritty/alacritty.toml";
     ".config/nvim/init.lua".source = link "config/nvim/init.lua";
     ".config/nvim/lua".source = link "config/nvim/lua";

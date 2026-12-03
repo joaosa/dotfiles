@@ -124,9 +124,22 @@
           # colima treats a config without runtime as empty and boots defaults,
           # and reuses missing numerics as 0 for an existing VM.
           colima-config = pkgs.runCommand "colima-config" { } ''
-            for key in cpu memory disk runtime; do
-              grep -q "^$key:" ${./config/colima/colima.yaml} \
-                || { echo "config/colima/colima.yaml must set $key" >&2; exit 1; }
+            for file in ${./config/colima/colima.yaml} ${./config/colima/audit.yaml}; do
+              for key in cpu memory disk runtime; do
+                grep -q "^$key:" "$file" \
+                  || { echo "$file must set $key" >&2; exit 1; }
+              done
+            done
+            # The audit VM must never share trusted checkouts or the SSH agent,
+            # nor take over the active Docker context.
+            audit=${./config/colima/audit.yaml}
+            mounts=$(sed -n 's/^[[:space:]]*-[[:space:]]*location:[[:space:]]*//p' "$audit" | LC_ALL=C sort | tr '\n' ' ')
+            if [ "$mounts" != "~/.cache/agent-devcontainer/audit ~/.claude-shared/skills ~/sandbox/audit " ]; then
+              echo "config/colima/audit.yaml mounts changed; review them: $mounts" >&2; exit 1
+            fi
+            for line in 'forwardAgent: false' 'autoActivate: false'; do
+              grep -qx "$line" "$audit" \
+                || { echo "config/colima/audit.yaml must set $line" >&2; exit 1; }
             done
             touch $out
           '';

@@ -1,0 +1,36 @@
+# Audit colima profile, linked to ~/.colima/audit/colima.yaml (see common.nix).
+# `agent audit` runs untrusted repositories in this VM, so they share no
+# kernel, mounts or SSH agent with the default VM that carries agent fleet.
+# colima.yaml explains why cpu, memory, disk and runtime must all be set.
+
+cpu: 4
+memory: 8
+disk: 60
+runtime: docker
+
+vmType: vz
+rosetta: true
+mountType: virtiofs
+mountInotify: true
+
+# Only audit bind sources: no ~/ghq, so a VM escape cannot reach the trusted
+# checkouts. The cache entry holds the staged templates and config copies.
+mounts:
+  - location: ~/sandbox/audit
+    writable: true
+  - location: ~/.cache/agent-devcontainer/audit
+    writable: false
+  - location: ~/.claude-shared/skills
+    writable: false
+
+forwardAgent: false
+
+# Starting this VM must not re-point the active Docker context at it; `agent`
+# addresses it by socket.
+autoActivate: false
+
+docker:
+  ip: 127.0.0.1
+  default-network-opts:
+    bridge:
+      com.docker.network.bridge.host_binding_ipv4: 127.0.0.1

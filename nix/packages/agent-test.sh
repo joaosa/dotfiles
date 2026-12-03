@@ -12,9 +12,14 @@ log="$work/calls.log"
 exec_log="$work/exec-args"
 stubs="$work/bin"
 org="$HOME/ghq/github.com/acme"
-mkdir -p "$org/repo/sub" "$HOME/plain" "$HOME/.colima/default" "$HOME/.ssh" "$stubs"
+audited="$HOME/sandbox/audit/audited"
+default_host="host=unix://$HOME/.colima/default/docker.sock"
+audit_host="host=unix://$HOME/.colima/audit/docker.sock"
+mkdir -p "$org/repo/sub" "$HOME/plain" "$HOME/sandbox/audit/plain" "$HOME/.colima/default" \
+  "$HOME/.colima/audit" "$HOME/.ssh" "$stubs"
 git -C "$org/repo" init -q
-git init -q "$HOME/audited"
+git init -q "$audited"
+touch "$HOME/.colima/audit/colima.yaml"
 touch "$HOME/.ssh/id_ed25519.pub"
 cat >"$HOME/.colima/default/colima.yaml" <<'EOF'
 cpu: 8
@@ -36,8 +41,8 @@ stub colima 'echo "colima $*" >>"$LOG"
 case "$1" in
   ssh)
     [[ "${COLIMA_SSH_RC:-0}" == 0 ]] || exit "$COLIMA_SSH_RC"
-    shift 2
-    [[ "$1" == sh && "$3" == '\''test ! -e "$1"'\'' ]] && exit 0
+    shift 4
+    [[ "$1" == sh && "$3" == '\''test ! -e "$1"'\'' ]] && exit "${VM_HIDES_RC:-0}"
     [[ "$1" == sh ]] && exec "${@//\/run\/host-services\/ssh-auth.sock/}"
     [[ "$1" == test && "$3" == /run/* ]] && exit 0
     [[ "$1" == test && "$3" == */.ssh ]] && exit 1
@@ -45,19 +50,20 @@ case "$1" in
     exec "$@" ;;
   list)
     echo "{\"name\":\"default\",\"status\":\"${VM_STATUS:-Running}\",\"cpus\":${VM_CPUS:-8},\"memory\":34359738368}"
+    echo "{\"name\":\"audit\",\"status\":\"${AUDIT_VM_STATUS:-Stopped}\"}"
     echo "{\"name\":\"another\",\"status\":\"${OTHER_VM_STATUS:-Stopped}\"}" ;;
   start) exit "${COLIMA_START_RC:-0}" ;;
 esac'
 stub ssh-add 'echo "ssh-add $*" >>"$LOG"; [[ "$1" == -l ]] && echo "256 SHA256:fp key (ED25519)"; exit 0'
 stub ssh-keygen 'echo "256 SHA256:fp key (ED25519)"'
 stub security 'echo "security $*" >>"$LOG"; [[ "$*" == *codex* ]] && exit 44; echo "token-for-${*: -2:1}-padded-to-twenty-chars"'
-stub devcontainer 'echo "devcontainer $* | token=${CLAUDE_CODE_OAUTH_TOKEN:-none} dotfiles=${DOTFILES_PATH:-} org=${AGENT_ORG:-} devc=${AGENT_DEVC:-} skip_update=${AGENT_SKIP_UPDATE:-0}" >>"$LOG"
+stub devcontainer 'echo "devcontainer $* | token=${CLAUDE_CODE_OAUTH_TOKEN:-none} dotfiles=${DOTFILES_PATH:-} org=${AGENT_ORG:-} devc=${AGENT_DEVC:-} skip_update=${AGENT_SKIP_UPDATE:-0} host=${DOCKER_HOST:-} ctx=${DOCKER_CONTEXT:-}" >>"$LOG"
 if [[ "$1" == exec ]]; then
   printf "%s\0" "$@" >"$EXEC_LOG"
   exit "${EXEC_RC:-0}"
 fi
 exit 0'
-stub docker 'echo "docker $*" >>"$LOG"
+stub docker 'echo "docker $* | host=${DOCKER_HOST:-} ctx=${DOCKER_CONTEXT:-}" >>"$LOG"
 case "$1" in
   info) exit "${DOCKER_INFO_RC:-0}" ;;
   stop) exit "${DOCKER_STOP_RC:-0}" ;;
@@ -116,8 +122,14 @@ expect 1 "usage: agent trust" -- trust a b
 expect 1 "usage: agent audit" -- audit a b
 expect 1 "usage: agent audit" -- audit --bogus
 expect 1 "no safe directory" -- audit "$HOME/nope"
-expect 1 "not a git checkout" -- audit "$HOME/plain"
-CWD="$HOME/plain" expect 1 "not a git checkout" -- audit
+expect 1 "not a git checkout" -- audit "$HOME/sandbox/audit/plain"
+CWD="$HOME/sandbox/audit/plain" expect 1 "not a git checkout" -- audit
+# The audit VM shares only ~/sandbox/audit, so other local targets are refused.
+expect 1 "shares only ~/sandbox/audit; not under it: $HOME/plain" -- audit "$HOME/plain"
+has "agent audit <url>"
+expect 1 "shares only ~/sandbox/audit" -- audit "$org/repo"
+[[ ! -s "$log" ]] || fail "refused audit target invoked host tools"
+CWD="$org/repo" expect 1 "shares only ~/sandbox/audit" -- audit
 expect 1 "usage: agent stop" -- stop a b
 expect 1 "no org given" -- stop
 
@@ -148,7 +160,7 @@ for tool in devcontainer colima docker ssh-add; do
   PATH="$stubs" expect 0 "usage: agent fleet" -- fleet --help
   [[ ! -s "$log" ]] || fail "help with missing $tool invoked host tools"
   if [[ "$tool" != ssh-add ]]; then
-    PATH="$stubs" expect 1 "required command not found on PATH: $tool" -- audit "$HOME/audited"
+    PATH="$stubs" expect 1 "required command not found on PATH: $tool" -- audit "$audited"
     [[ ! -s "$log" ]] || fail "missing $tool allowed audit side effects"
   fi
   if [[ "$tool" == docker ]]; then
@@ -161,7 +173,7 @@ done
 # Help belonging to the launched command passes through the -- separator.
 expect 0 "" -- fleet acme -- codex --help
 exec_ends_with agent.devcontainer.profile=fleet codex --help
-expect 0 "" -- audit "$HOME/audited" -- claude --help
+expect 0 "" -- audit "$audited" -- claude --help
 exec_ends_with agent.devcontainer.profile=audit claude --help
 
 # Fleet launch, explicit and inferred org, custom command.
@@ -173,6 +185,13 @@ called "agent.devcontainer.profile=fleet zsh |"
 not_called "colima start"
 not_called "colima status"
 not_called "--remove-existing-container"
+# Fleet is pinned to the default VM whatever the ambient Docker settings say.
+called "docker info | $default_host ctx="
+called "skip_update=0 $default_host ctx="
+not_called "$audit_host"
+DOCKER_HOST=unix:///elsewhere DOCKER_CONTEXT=colima-audit expect 0 "" -- fleet acme
+not_called "elsewhere"
+not_called "ctx=colima-audit"
 not_called "claude-profile="
 [[ -f "$HOME/.cache/agent-devcontainer/fleet/devcontainer.json" ]] || fail "fleet config not staged"
 # Both profiles keep the shared hardening; only fleet gets credentials.
@@ -252,24 +271,56 @@ DOCKER_PS=c1 DOCKER_DEVC="$devc" DOCKER_TOP="zsh" expect 0 "" -- fleet acme
 [[ "$out" != *"agent stop"* ]] || fail "warned about agents with none running"
 
 # Audit: no credentials or agent forwarding; defaults to the current directory.
-CWD="$HOME/audited" expect 0 "" -- audit
-called "devcontainer up --workspace-folder $HOME/audited"
-called "--id-label agent.devcontainer.profile=audit zsh | token=none dotfiles=/dotfiles org= "
+CWD="$audited" expect 0 "" -- audit
+called "devcontainer up --workspace-folder $audited"
+called "--id-label agent.devcontainer.profile=audit zsh | token=none dotfiles=$HOME/.cache/agent-devcontainer/audit/dotfiles org= "
 not_called "security"
 not_called "ssh-add"
-expect 0 "" -- audit "$HOME/audited" -- codex
+# Its own VM: started without the SSH agent or the active context, and every
+# docker and devcontainer call addressed to it, never to the fleet VM.
+called "colima start --profile audit --activate=false --ssh-agent=false"
+not_called "colima start --ssh-agent"
+called "colima ssh --profile audit -- sh -c"
+called "docker info | $audit_host ctx="
+called "skip_update=0 $audit_host ctx="
+not_called "$default_host"
+for file in config/git/gitconfig config/agents/CLAUDE.md; do
+  [[ -s "$HOME/.cache/agent-devcontainer/audit/dotfiles/$file" ]] || fail "audit copy not staged: $file"
+done
+# Relaunching must not replace files a running container has bound.
+staged="$HOME/.cache/agent-devcontainer/audit/dotfiles/config/git/gitconfig"
+inode="$(stat -c %i "$staged")"
+AUDIT_VM_STATUS=Running DOCKER_HOST=unix:///elsewhere DOCKER_CONTEXT=colima expect 0 "" -- audit "$audited" -- codex
+[[ "$(stat -c %i "$staged")" == "$inode" ]] || fail "restaging replaced an unchanged bind source"
 called "audit codex | token=none"
+not_called "colima start"
+not_called "elsewhere"
+not_called "ctx=colima"
+not_called "$default_host"
+AUDIT_VM_STATUS=Stopped COLIMA_START_RC=1 expect 1 "could not start the audit Colima VM" -- audit "$audited"
+not_called "devcontainer up"
 
 # Trust, ls and stop.
 CWD="$org/repo" expect 0 "" -- trust
 [[ -f "$HOME/.local/state/agent-devcontainer/git-guard/acme.json" ]] || fail "trust wrote no baseline"
 expect 0 "" -- ls
 called "docker ps -a --filter label=agent.devcontainer.profile --format"
+not_called "$audit_host"
+[[ "$out" != *"audit VM:"* ]] || fail "ls listed a stopped audit VM"
+AUDIT_VM_STATUS=Running expect 0 "audit VM:" -- ls
+called "$default_host"
+called "$audit_host"
 DOCKER_PS=c1 CWD="$org/repo" expect 0 "stopped 1" -- stop
 called "--filter label=agent.devcontainer.org=acme"
 called "docker stop c1"
 DOCKER_PS=$'c1\nc2' expect 0 "stopped 2" -- stop --all
 called "docker stop c1 c2"
+not_called "$audit_host"
+# --all reaches a running audit VM; an org only has fleet containers.
+DOCKER_PS=c1 AUDIT_VM_STATUS=Running expect 0 "stopped 2" -- stop --all
+called "docker stop c1 | $audit_host"
+DOCKER_PS=c1 AUDIT_VM_STATUS=Running expect 0 "stopped 1" -- stop acme
+not_called "$audit_host"
 expect 0 "no agent containers" -- stop acme
 
 # Transport failures must not look like empty container lists or start a session.
@@ -297,7 +348,20 @@ has "ok    SSH agent socket forwarded"
 has "ok    signing key loaded"
 has "ok    keychain item svc-alt"
 has "warn  keychain item codex-api-key missing"
+has "skip  audit VM not running"
 has "1 check(s) failed"
+# A running audit VM is checked for the things it must not share.
+AUDIT_VM_STATUS=Running expect 1 "1 check(s) failed" -- doctor
+has "ok    audit Docker daemon reachable"
+has "ok    audit VM mounts $HOME/sandbox/audit"
+has "ok    org checkouts hidden from the audit VM"
+has "ok    host ~/.ssh hidden from the audit VM"
+has "ok    no SSH agent socket in the audit VM"
+AUDIT_VM_STATUS=Running VM_HIDES_RC=1 expect 1 "FAIL  org checkouts hidden from the audit VM" -- doctor
+has "FAIL  no SSH agent socket in the audit VM"
+rm "$HOME/.colima/audit/colima.yaml"
+expect 1 "FAIL  audit colima config readable: $HOME/.colima/audit/colima.yaml" -- doctor
+touch "$HOME/.colima/audit/colima.yaml"
 mv "$HOME/.colima/default/colima.yaml" "$work/colima.yaml"
 expect 1 "FAIL  colima config readable: $HOME/.colima/default/colima.yaml"$'\n' -- doctor
 mv "$work/colima.yaml" "$HOME/.colima/default/colima.yaml"

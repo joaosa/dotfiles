@@ -124,7 +124,7 @@ agent fleet --alt [<org>]        # same org, isolated alt-account container
 agent fleet -p <profile> [<org>] # any profile from claudeProfiles
 agent fleet [<org>] -- claude    # run a command instead of a shell
 agent trust [<org>]              # accept reviewed .git hook/config changes
-agent audit [<repo-path-or-url>] # untrusted repo: isolated logins, strict egress
+agent audit [<repo-path-or-url>] # untrusted repo: own VM, isolated logins, strict egress
 agent ls                         # list agent containers
 agent stop [<org> | --all]       # stop an org's containers, or all of them
 agent doctor                     # check the VM, mounts, signing and keychain
@@ -136,13 +136,16 @@ Inside `~/ghq/github.com/<org>/…` the org can be left out. Fleet starts the
 shell or command in the matching repository/subdirectory inside the container,
 so `agent fleet -- claude` and `agent fleet -- codex` keep your project context.
 Launching from outside the selected org starts at the org root. `agent audit`
-defaults to the current directory. Zsh completes subcommands, orgs and profiles.
+takes a repository URL, which it clones into `~/sandbox/audit`; a local target,
+including the default current directory, must already be a checkout under
+`~/sandbox/audit`. Zsh completes subcommands, orgs and profiles.
 Help works without the host container tools installed. Launches check for the
 required host tools before starting the VM; a missing tool names the command
 to install or add to `PATH`. `agent doctor` also reports these dependencies.
 Docker connection failures are errors, including when listing or stopping
-containers. `doctor` checks the default Colima profile and reports failed VM
-probes without treating them as successful checks.
+containers. `doctor` checks the default Colima profile, and the audit profile
+when its VM is running, and reports failed VM probes without treating them as
+successful checks. `agent ls` and `agent stop --all` cover both VMs.
 
 Resume work from the same repository and Claude profile:
 
@@ -225,9 +228,12 @@ Shared guidance lives in [`config/agents/CLAUDE.md`](./config/agents/CLAUDE.md).
 On activation, Home Manager links `~/.claude-shared/CLAUDE.md` to that source,
 backing up the previous real file with its configured `.hm-backup` suffix.
 Claude profiles and Codex's `~/.codex/AGENTS.md` keep their shared-tree links.
-Both container profiles mount the repository file directly, read-only, so Colima
-can find it through its existing checkout mount. Skills remain externally managed
-in `~/.claude-shared/skills`, exposed to Codex at `~/.agents/skills`.
+Fleet mounts the repository file directly, read-only, so Colima can find it
+through its existing checkout mount. The audit VM has no checkout mount, so
+audit binds the copy `make switch` installed with the templates. Skills remain
+externally managed in `~/.claude-shared/skills`, exposed to Codex at
+`~/.agents/skills`; a skill that is a symlink into a checkout is a dangling
+link inside audit containers.
 
 Shared coding skills use each repository's instructions and verification commands.
 `workflow` handles routine changes in one agent; substantial or sensitive changes
@@ -317,6 +323,20 @@ binds the signing pubkey from `config/git/id_ed25519.pub`. This applies to all
 Docker use: a host path outside those mounts binds as an empty VM directory,
 which the wrappers detect and refuse for their workspaces. Mount changes need
 `colima stop && colima start`.
+
+Audit containers run in a second VM, the `audit` Colima profile
+([`config/colima/audit.yaml`](./config/colima/audit.yaml)), so an untrusted
+repository shares no kernel with fleet. That VM mounts only `~/sandbox/audit`
+read-write, plus the staged templates and the skills directory read-only: no
+`~/ghq`, no forwarded SSH agent, and none of fleet's login volumes. An escape
+from an audit container therefore cannot plant Git hooks in trusted checkouts
+or sign with the host's keys. `agent audit` starts the VM on demand without
+making it the active Docker context, and `agent` addresses each VM by its
+socket instead of trusting that context. The first audit launch builds the
+image again, since the VMs do not share a layer cache. The separation covers
+the filesystem, the SSH agent and the kernel; network egress is still limited
+by the in-container firewall only. Stop the VM with
+`colima stop --profile audit`.
 
 The firewall is defense in depth, not a substitute for the container boundary
 or reviewing requested approvals. Extend the domain lists in
