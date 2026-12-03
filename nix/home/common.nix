@@ -487,6 +487,23 @@ in
         # at shell startup. No IdentityFile: ssh tries its default identity
         # list, so keys aren't pinned by name here.
         AddKeysToAgent = "yes";
+        # Post-quantum hybrids first, 256-bit curves last. Set here because
+        # Apple's /etc/ssh/crypto.conf otherwise puts ecdh-sha2-nistp256 first.
+        # Only names Apple's ssh knows: an unknown one is a config error.
+        KexAlgorithms = lib.concatStringsSep "," [
+          "mlkem768x25519-sha256"
+          "sntrup761x25519-sha512"
+          "sntrup761x25519-sha512@openssh.com"
+          "ecdh-sha2-nistp384"
+          "ecdh-sha2-nistp521"
+          "diffie-hellman-group16-sha512"
+          "diffie-hellman-group18-sha512"
+          "diffie-hellman-group-exchange-sha256"
+          "curve25519-sha256"
+          "curve25519-sha256@libssh.org"
+          "diffie-hellman-group14-sha256"
+          "ecdh-sha2-nistp256"
+        ];
       };
     };
 
