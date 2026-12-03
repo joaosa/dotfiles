@@ -41,7 +41,11 @@ stub colima 'echo "colima $*" >>"$LOG"
 case "$1" in
   ssh)
     [[ "${COLIMA_SSH_RC:-0}" == 0 ]] || exit "$COLIMA_SSH_RC"
+    profile="$3"
     shift 4
+    # The stub runs probes locally, where every host path exists; the audit VM
+    # sees none of the paths it must hide unless AUDIT_LEAK is set.
+    [[ "$1" == sh && "$profile" == audit && "$3" != '\''test ! -e "$1"'\'' && -z "${AUDIT_LEAK:-}" ]] && exec "${@:1:6}"
     [[ "$1" == sh && "$3" == '\''test ! -e "$1"'\'' ]] && exit "${VM_HIDES_RC:-0}"
     [[ "$1" == sh ]] && exec "${@//\/run\/host-services\/ssh-auth.sock/}"
     [[ "$1" == test && "$3" == /run/* ]] && exit 0
@@ -49,6 +53,7 @@ case "$1" in
     [[ "$1" == mount ]] && { echo "x on $HOME/ghq type virtiofs (rw)"; exit 0; }
     exec "$@" ;;
   list)
+    [[ "${COLIMA_LIST_RC:-0}" == 0 ]] || exit "$COLIMA_LIST_RC"
     echo "{\"name\":\"default\",\"status\":\"${VM_STATUS:-Running}\",\"cpus\":${VM_CPUS:-8},\"memory\":34359738368}"
     echo "{\"name\":\"audit\",\"status\":\"${AUDIT_VM_STATUS:-Stopped}\"}"
     echo "{\"name\":\"another\",\"status\":\"${OTHER_VM_STATUS:-Stopped}\"}" ;;
@@ -299,6 +304,14 @@ not_called "ctx=colima"
 not_called "$default_host"
 AUDIT_VM_STATUS=Stopped COLIMA_START_RC=1 expect 1 "could not start the audit Colima VM" -- audit "$audited"
 not_called "devcontainer up"
+# A VM that shares trusted paths, or one with no managed config, is refused.
+AUDIT_VM_STATUS=Running AUDIT_LEAK=1 expect 1 "the audit VM can see trusted checkouts" -- audit "$audited"
+not_called "devcontainer up"
+rm "$HOME/.colima/audit/colima.yaml"
+expect 1 "audit colima config missing" -- audit "$audited"
+not_called "colima start"
+not_called "devcontainer up"
+touch "$HOME/.colima/audit/colima.yaml"
 
 # Trust, ls and stop.
 CWD="$org/repo" expect 0 "" -- trust
@@ -310,6 +323,13 @@ not_called "$audit_host"
 AUDIT_VM_STATUS=Running expect 0 "audit VM:" -- ls
 called "$default_host"
 called "$audit_host"
+# A stopped default VM must not hide the audit one, and an unknown state is an error.
+VM_STATUS=Stopped AUDIT_VM_STATUS=Running expect 0 "default VM not running" -- ls
+has "audit VM:"
+not_called "$default_host"
+called "$audit_host"
+COLIMA_LIST_RC=1 expect 1 "could not query the default Colima VM" -- ls
+not_called "docker ps"
 DOCKER_PS=c1 CWD="$org/repo" expect 0 "stopped 1" -- stop
 called "--filter label=agent.devcontainer.org=acme"
 called "docker stop c1"
@@ -321,6 +341,11 @@ DOCKER_PS=c1 AUDIT_VM_STATUS=Running expect 0 "stopped 2" -- stop --all
 called "docker stop c1 | $audit_host"
 DOCKER_PS=c1 AUDIT_VM_STATUS=Running expect 0 "stopped 1" -- stop acme
 not_called "$audit_host"
+DOCKER_PS=c1 VM_STATUS=Stopped AUDIT_VM_STATUS=Running expect 0 "stopped 1" -- stop --all
+called "docker stop c1 | $audit_host"
+not_called "$default_host"
+DOCKER_PS=c1 COLIMA_LIST_RC=1 expect 1 "could not query the default Colima VM" -- stop --all
+not_called "docker stop"
 expect 0 "no agent containers" -- stop acme
 
 # Transport failures must not look like empty container lists or start a session.
@@ -359,6 +384,8 @@ has "ok    host ~/.ssh hidden from the audit VM"
 has "ok    no SSH agent socket in the audit VM"
 AUDIT_VM_STATUS=Running VM_HIDES_RC=1 expect 1 "FAIL  org checkouts hidden from the audit VM" -- doctor
 has "FAIL  no SSH agent socket in the audit VM"
+COLIMA_LIST_RC=1 expect 1 "FAIL  audit VM state readable" -- doctor
+[[ "$out" != *"skip  audit VM not running"* ]] || fail "unknown audit VM state reported as stopped"
 rm "$HOME/.colima/audit/colima.yaml"
 expect 1 "FAIL  audit colima config readable: $HOME/.colima/audit/colima.yaml" -- doctor
 touch "$HOME/.colima/audit/colima.yaml"

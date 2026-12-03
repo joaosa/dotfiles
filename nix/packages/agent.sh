@@ -141,15 +141,34 @@ colima_vm() {
   colima list --json 2>/dev/null | jq -sce --arg vm "$VM" '[.[] | select(.name == $vm)] | if length == 1 then .[0] else empty end'
 }
 
+# The selected VM's status, or Absent. Fails when colima cannot be queried,
+# so callers never mistake that for a stopped VM.
+vm_status() {
+  local json
+  json="$(colima list --json 2>/dev/null)" || return 1
+  jq -rse --arg vm "$VM" '[.[] | select(.name == $vm)]
+    | if length == 0 then "Absent" elif length == 1 then .[0].status else error("duplicate") end' <<<"$json"
+}
+
 vm_running() {
-  local vm
-  vm="$(colima_vm)" && [[ "$(jq -r .status <<<"$vm")" == Running ]]
+  [[ "$(vm_status)" == Running ]]
+}
+
+# For commands that span both VMs: succeed for a running VM, fail for a
+# stopped one, and die when its state is unknown.
+vm_listable() {
+  local status
+  status="$(vm_status)" || die "could not query the $VM Colima VM; run agent doctor"
+  [[ "$status" == Running ]]
 }
 
 preflight() {
   require_commands devcontainer colima docker "$@"
   if ! vm_running; then
     if [[ "$VM" == audit ]]; then
+      # Without its managed config colima would mount the whole home read-write.
+      [[ -r "$HOME/.colima/audit/colima.yaml" ]] \
+        || die "audit colima config missing: $HOME/.colima/audit/colima.yaml (run make switch)"
       # Never the SSH agent, and never the active Docker context.
       colima start --profile audit --activate=false --ssh-agent=false \
         || die "could not start the audit Colima VM; run agent doctor"
@@ -274,15 +293,19 @@ launch() {
     fi
   fi
   local config identity listing id="" built="" rc=0
-  local -a identity_args up_args=()
+  local -a identity_args up_args=() hidden=()
 
+  # A VM someone started without the managed audit config may share these.
+  [[ "$profile" != audit ]] || hidden=("$ORGS_ROOT" "$HOME/.ssh" "$AGENT_SOCK")
   # One VM round-trip: Docker binds an unmounted source as an empty dir.
   # shellcheck disable=SC2016
-  colima ssh --profile "$VM" -- sh -c 'test -d "$1" || exit 3; [ -z "$2" ] || test -S "$2" || exit 4' _ \
-    "$dir" "$([[ "$profile" == fleet ]] && echo "$AGENT_SOCK")" &>/dev/null || rc=$?
+  colima ssh --profile "$VM" -- sh -c 'test -d "$1" || exit 3; [ -z "$2" ] || test -S "$2" || exit 4
+    shift 2; for p; do [ -z "$p" ] || [ ! -e "$p" ] || exit 5; done' _ \
+    "$dir" "$([[ "$profile" == fleet ]] && echo "$AGENT_SOCK")" "${hidden[@]}" &>/dev/null || rc=$?
   case "$rc" in
     0) ;;
     4) { echo "colima has no SSH agent socket; run: colima stop && colima start --ssh-agent" >&2; return 1; } ;;
+    5) { echo "the audit VM can see trusted checkouts, ~/.ssh or the SSH agent; stop it with: colima stop --profile audit" >&2; return 1; } ;;
     *) { echo "workspace not mounted in the $VM Colima VM (see its colima.yaml mounts): $dir" >&2; return 1; } ;;
   esac
   config="$(stage "$profile")" || return 1
@@ -454,15 +477,13 @@ cmd_audit() {
 
 cmd_ls() {
   (($# == 0)) || die "usage: $LS_USAGE"
-  require_commands docker
+  require_commands colima docker
   local vm
   for vm in default audit; do
     use_vm "$vm"
-    # The audit VM runs on demand; a stopped one has nothing to list.
-    if [[ "$vm" == audit ]]; then
-      vm_running || continue
-      echo "audit VM:"
-    fi
+    # Each VM is listed on its own, so a stopped one never hides the other.
+    vm_listable || { echo "$vm VM not running" >&2; continue; }
+    [[ "$vm" == default ]] || echo "audit VM:"
     docker ps -a --filter label=agent.devcontainer.profile \
       --format 'table {{.ID}}\t{{.Label "agent.devcontainer.profile"}}\t{{.Label "agent.devcontainer.org"}}\t{{.Status}}\t{{.Label "devcontainer.local_folder"}}' \
       || die "could not list containers; run agent doctor"
@@ -471,7 +492,7 @@ cmd_ls() {
 
 cmd_stop() {
   (($# <= 1)) || die "usage: $STOP_USAGE"
-  require_commands docker
+  require_commands colima docker
   local listing vm total=0
   # Orgs only have fleet containers; --all also covers a running audit VM.
   local -a ids=() filters=() vms=(default audit)
@@ -484,7 +505,7 @@ cmd_stop() {
   fi
   for vm in "${vms[@]}"; do
     use_vm "$vm"
-    [[ "$vm" == default ]] || vm_running || continue
+    vm_listable || continue
     listing=$(containers "${filters[@]}") || die "could not list containers; run agent doctor"
     [[ -n "$listing" ]] || continue
     mapfile -t ids <<<"$listing"
@@ -563,7 +584,10 @@ cmd_doctor() {
   [[ -r "$HOME/.colima/audit/colima.yaml" ]] \
     || report 1 "audit colima config readable: $HOME/.colima/audit/colima.yaml"
   use_vm audit
-  if ! vm_running; then
+  local audit_status=""
+  if ! audit_status="$(vm_status)"; then
+    report 1 "audit VM state readable|check colima list"
+  elif [[ "$audit_status" != Running ]]; then
     echo "skip  audit VM not running; agent audit starts it"
   else
     local fix="fix the audit colima.yaml, then colima stop --profile audit"

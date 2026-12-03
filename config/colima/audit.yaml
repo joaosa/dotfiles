@@ -1,6 +1,7 @@
 # Audit colima profile, linked to ~/.colima/audit/colima.yaml (see common.nix).
 # `agent audit` runs untrusted repositories in this VM, so they share no
-# kernel, mounts or SSH agent with the default VM that carries agent fleet.
+# kernel, trusted checkouts or SSH agent with the default VM that carries
+# agent fleet. Both VMs still see ~/sandbox/audit and the read-only skills.
 # colima.yaml explains why cpu, memory, disk and runtime must all be set.
 
 cpu: 4
