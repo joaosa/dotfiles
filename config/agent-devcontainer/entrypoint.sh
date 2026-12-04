@@ -22,6 +22,11 @@ if [ "$(id -u)" -ne 0 ]; then
   exit 1
 fi
 
+# Lifecycle commands may wait on this root-owned signal, cleared on every
+# start and set only once the home is linked and the firewall is settled.
+ready=/run/agent-devcontainer-ready
+rm -f "$ready"
+
 # 1. Volume ownership. The named volumes mount root-owned on first create; make
 #    them writable by the remote user. The top-dir uid guard keeps the recursive
 #    walk off the restart hot path. chown -R exits nonzero on the read-only binds
@@ -91,6 +96,7 @@ fi
 # this to `sleep infinity`, the keep-alive that overrideCommand=false suppressed.
 # Fall back to it explicitly too: `exec` with no args is a no-op, so an empty
 # command override would otherwise let PID 1 return and stop the container.
+: >"$ready"
 log "init complete; container ready"
 [ "$#" -gt 0 ] || set -- sleep infinity
 exec "$@"

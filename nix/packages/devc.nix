@@ -52,6 +52,10 @@ let
 
   # A profile is base.devcontainer.json with its own <profile>.devcontainer.json
   # merged over it; a profile's mounts are appended to the shared ones.
+  waitReady =
+    "i=0; until [ -e /run/agent-devcontainer-ready ]; do "
+    + "i=$((i + 1)); [ \"$i\" -lt 300 ] || exit 1; sleep 0.2; done; ";
+
   profileJSON =
     profile:
     { domains, githubMeta }:
@@ -75,14 +79,13 @@ let
             image = images.${profile}.ref;
             # The CLI can probe the user's environment before the root
             # entrypoint has linked the home, so name the profile outright
-            # and hold setup until the entrypoint leaves its marker.
+            # and hold the user's commands until the entrypoint signals that
+            # the home is linked and the firewall is settled.
             remoteEnv = (merged.remoteEnv or { }) // {
               PATH = "/home/vscode/.nix-profile/bin:/home/vscode/.local/bin:/home/vscode/.cargo/bin:/home/vscode/.go/bin:\${containerEnv:PATH}";
             };
-            postCreateCommand =
-              "i=0; until [ -e /var/lib/agent-devcontainer/home-linked ]; do "
-              + "i=$((i + 1)); [ \"$i\" -lt 150 ] || exit 1; sleep 0.2; done; "
-              + merged.postCreateCommand;
+            postCreateCommand = waitReady + merged.postCreateCommand;
+            postStartCommand = waitReady + merged.postStartCommand;
           }
         else
           lib.recursiveUpdate merged {
