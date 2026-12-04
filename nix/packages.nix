@@ -163,7 +163,6 @@ in
   (pkgs.callPackage ./packages/qpdf.nix { })
   (pkgs.callPackage ./packages/qwen-asr-cli.nix { })
   (pkgs.callPackage ./packages/serena.nix { })
-  (pkgs.callPackage ./packages/slack-cli.nix { })
 
   (pkgs.google-cloud-sdk.withExtraComponents [
     pkgs.google-cloud-sdk.components.gke-gcloud-auth-plugin
@@ -182,4 +181,8 @@ in
       ln -s "$tool" "$out/bin/g$(basename "$tool")"
     done
   '')
+]
+# Slack publishes no arm64 Linux build of its CLI.
+++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isDarwin [
+  (pkgs.callPackage ./packages/slack-cli.nix { })
 ]

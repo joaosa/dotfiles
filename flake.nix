@@ -99,6 +99,22 @@
     {
       darwinConfigurations = lib.mapAttrs mkDarwinHost hosts;
 
+      # The same Home Manager config for the Linux agent containers. Evaluated
+      # by the container-eval check; building it needs a Linux builder.
+      homeConfigurations.container = home-manager.lib.homeManagerConfiguration {
+        pkgs = import nixpkgs {
+          system = "aarch64-linux";
+          config.allowUnfree = true;
+        };
+        extraSpecialArgs = {
+          inherit inputs;
+          username = "vscode";
+          hostname = "container";
+          system = "aarch64-linux";
+        };
+        modules = [ ./nix/home ];
+      };
+
       checks = forAllSystems (
         { system, pkgs }:
         # `nix flake check` evaluates and builds every host system for this
@@ -143,6 +159,11 @@
             done
             touch $out
           '';
+          # Evaluates the Linux home config from this platform without building
+          # it, so a package with no Linux variant fails here.
+          container-eval = pkgs.writeText "container-eval" (
+            builtins.unsafeDiscardStringContext self.homeConfigurations.container.activationPackage.drvPath
+          );
           agent-settings =
             pkgs.runCommand "agent-settings"
               {
