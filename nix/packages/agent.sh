@@ -486,7 +486,14 @@ launch() {
     || { echo "could not list containers; run agent doctor" >&2; return 1; }
   read -r id built <<<"$listing" || true
   # Per profile, so a new audit image does not rebuild fleet's containers.
+  # A single-file bind keeps the file it was given: one replaced since, as
+  # against edited in place, is a different file and needs a new container.
   template="$(<"$AGENT_DEVC/share/agent-devcontainer/$profile.fingerprint")" || return 1
+  local bound="$AGENT_DOTFILES" source
+  [[ "$profile" != audit ]] || bound="${config%/*}/dotfiles"
+  while read -r source; do
+    template+=":$(stat -c '%d.%i' -- "$bound$source" 2>/dev/null || echo -)"
+  done < <(jq -r '.mounts[]? | capture("source=\\$\\{localEnv:DOTFILES_PATH\\}(?<path>[^,]+),")? | .path' "$config")
   if [[ "${REBUILD:-0}" != 1 && -n "$id" && "$built" != "$template" ]]; then
     echo "Container templates changed since it was built; rebuilding (logins and history are kept, other container changes are not)." >&2
     REBUILD=1
@@ -526,6 +533,8 @@ launch() {
     release_image_probe
     launch_unlock
     ((up_rc == 0)) || { [[ -z "$up_out" ]] || echo "$up_out" >&2; exit 1; }
+    [[ "$exec_config" == "$config" || -n "$container" ]] \
+      || { echo "devcontainer up did not report its container; refusing to attach by label" >&2; exit 1; }
     timing "container startup"
     if [[ -n "$container" ]]; then
       [[ "$(docker inspect -f '{{.State.Running}}' "$container" 2>/dev/null)" == true ]] \

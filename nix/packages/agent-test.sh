@@ -6,7 +6,6 @@ set -euo pipefail
 agent="$1"
 post_start="$2"
 devc="$(sed -n 's/^AGENT_DEVC=//p' "$(realpath "$agent")")"
-fleet_template="$(<"$devc/share/agent-devcontainer/fleet.fingerprint")"
 work="$(mktemp -d)"
 export HOME="$work/home" USER=tester
 log="$work/calls.log"
@@ -71,11 +70,12 @@ esac'
 stub ssh-add 'echo "ssh-add $*" >>"$LOG"; [[ "$1" == -l ]] && echo "256 SHA256:fp key (ED25519)"; exit 0'
 stub ssh-keygen 'echo "256 SHA256:fp key (ED25519)"'
 stub security 'echo "security $*" >>"$LOG"; [[ "$*" == *codex* ]] && exit 44; echo "token-for-${*: -2:1}-padded-to-twenty-chars"'
-stub devcontainer 'echo "devcontainer $* | token=${CLAUDE_CODE_OAUTH_TOKEN:-none} dotfiles=${DOTFILES_PATH:-} org=${AGENT_ORG:-} devc=${AGENT_DEVC:-} skip_update=${AGENT_SKIP_UPDATE:-0} host=${DOCKER_HOST:-} ctx=${DOCKER_CONTEXT:-}" >>"$LOG"
+stub devcontainer 'echo "devcontainer $* | token=${CLAUDE_CODE_OAUTH_TOKEN:-none} dotfiles=${DOTFILES_PATH:-} org=${AGENT_ORG:-} devc=${AGENT_DEVC:-} template=${AGENT_TEMPLATE:-} skip_update=${AGENT_SKIP_UPDATE:-0} host=${DOCKER_HOST:-} ctx=${DOCKER_CONTEXT:-}" >>"$LOG"
 if [[ "$1" == exec ]]; then
   printf "%s\0" "$@" >"$EXEC_LOG"
   exit "${EXEC_RC:-0}"
 fi
+[[ "$1" != up || -n "${UP_NO_ID:-}" ]] || echo "{\"outcome\":\"success\",\"containerId\":\"cid123\"}"
 exit 0'
 stub docker 'echo "docker $* | host=${DOCKER_HOST:-} ctx=${DOCKER_CONTEXT:-}" >>"$LOG"
 [[ -n "${DOCKER_DOWN:-}" && "${DOCKER_HOST:-}" == *"/$DOCKER_DOWN/"* ]] && exit 1
@@ -89,6 +89,7 @@ case "$1" in
     elif [[ "$*" == *agent.devcontainer.devc* ]]; then echo "$DOCKER_PS ${DOCKER_DEVC:-}"
     else echo table; fi ;;
   top) echo "${DOCKER_TOP:-zsh}" ;;
+  inspect) [[ -n "${CONTAINER_GONE:-}" ]] || echo true ;;
   # The pinned image exists once a build has loaded it.
   image)
     case "$2" in
@@ -212,7 +213,7 @@ done
 expect 0 "" -- fleet acme -- codex --help
 exec_ends_with agent.devcontainer.profile=fleet codex --help
 expect 0 "" -- audit "$audited" -- claude --help
-exec_ends_with agent.devcontainer.profile=audit claude --help
+exec_ends_with /usr/local/bin/wait-ready.sh claude --help
 
 # Fleet launch, explicit and inferred org, custom command.
 expect 0 "" -- fleet acme
@@ -297,6 +298,10 @@ called "skip_update=0"
 EXEC_RC=7 expect 7 "" -- fleet acme
 
 # Stale detection: rebuild when the container's template label differs.
+expect 0 "" -- fleet acme
+fleet_template="$(sed -n 's/.* template=\([^ ]*\) .*/\1/p' "$log" | head -n 1)"
+[[ "$fleet_template" == "$(<"$devc/share/agent-devcontainer/fleet.fingerprint")":* ]] \
+  || fail "fleet template label lacks its fingerprint: $fleet_template"
 DOCKER_PS=c1 DOCKER_DEVC="$fleet_template" CWD="$org" expect 0 "" -- fleet -p alt
 not_called "--remove-existing-container"
 DOCKER_PS=c1 DOCKER_DEVC=/nix/store/old-devc expect 0 "templates changed" -- fleet acme
@@ -311,7 +316,13 @@ DOCKER_PS=c1 DOCKER_DEVC="$fleet_template" DOCKER_TOP="zsh" expect 0 "" -- fleet
 # Audit: no credentials or agent forwarding; defaults to the current directory.
 CWD="$audited" expect 0 "" -- audit
 called "devcontainer up --workspace-folder $audited"
-called "--id-label agent.devcontainer.profile=audit zsh | token=none dotfiles=$HOME/.cache/agent-devcontainer/audit/dotfiles org= "
+called "/usr/local/bin/wait-ready.sh zsh | token=none dotfiles=$HOME/.cache/agent-devcontainer/audit/dotfiles org= "
+# Audit attaches to the container its own launch created, never by label.
+called "devcontainer exec --container-id cid123 "
+CWD="$audited" UP_NO_ID=1 expect 1 "devcontainer up did not report its container" -- audit
+not_called "devcontainer exec"
+CWD="$audited" CONTAINER_GONE=1 expect 1 "another launch replaced this workspace's container" -- audit
+not_called "devcontainer exec"
 not_called "security"
 not_called "ssh-add"
 # Its own VM: started without the SSH agent or the active context, and every
@@ -330,7 +341,7 @@ staged="$HOME/.cache/agent-devcontainer/audit/dotfiles/config/git/gitconfig"
 inode="$(stat -c %i "$staged")"
 AUDIT_VM_STATUS=Running DOCKER_HOST=unix:///elsewhere DOCKER_CONTEXT=colima expect 0 "" -- audit "$audited" -- codex
 [[ "$(stat -c %i "$staged")" == "$inode" ]] || fail "restaging replaced an unchanged bind source"
-called "audit codex | token=none"
+called "wait-ready.sh codex | token=none"
 not_called "colima start"
 not_called "elsewhere"
 not_called "ctx=colima"
