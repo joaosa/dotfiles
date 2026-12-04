@@ -260,12 +260,23 @@ node_modules/
     local_gitconfig.write_text(local_config, encoding="utf-8")
 
 
+def setup_rust_default() -> None:
+    """Make the image's linked toolchain rustup's default, where it ships one."""
+    rustup_home = Path.home() / ".rustup"
+    if not (rustup_home / "toolchains" / "image").exists():
+        return
+    if (rustup_home / "settings.toml").exists():
+        return
+    subprocess.run(["rustup", "default", "image"], check=True, capture_output=True)
+
+
 def main() -> None:
     print("[post_install] Starting agent container setup...", file=sys.stderr)
     setup_onboarding_bypass()
     setup_claude_settings()
     setup_codex_settings()
     setup_git_config()
+    setup_rust_default()
     print("[post_install] Configuration complete", file=sys.stderr)
 
 

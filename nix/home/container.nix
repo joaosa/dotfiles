@@ -9,6 +9,14 @@
 # image bakes its generation in; nothing activates it.
 let
   homeDir = "/home/${username}";
+  # No checkout to link into: each config path is copied into the store by
+  # content, so the image only changes when one of them does.
+  link =
+    relativePath:
+    builtins.path {
+      name = lib.strings.sanitizeDerivationName (baseNameOf relativePath);
+      path = ../.. + "/${relativePath}";
+    };
 in
 {
   imports = [ ./common.nix ];
@@ -23,23 +31,27 @@ in
     packages = [
       pkgs.claude-code
       pkgs.codex
+      # The linker Rust and cgo drive, and cmp and diff: macOS has its own.
+      pkgs.gcc
+      pkgs.diffutils
     ];
+
+    file = {
+      # post_install.py makes this rustup's default: usable with no download.
+      ".rustup/toolchains/image".source = pkgs.callPackage ../container/rust-toolchain.nix { };
+      # One directory, so init.lua finds lazy-lock.json beside itself.
+      ".config/nvim/init.lua".enable = false;
+      ".config/nvim/lua".enable = false;
+      ".config/nvim".source = link "config/nvim";
+      # post_install.py writes the container's own ignore file there.
+      ".gitignore_global".enable = false;
+    };
 
     # The one UTF-8 locale glibc carries without a locale archive.
     sessionVariables.LANG = lib.mkForce "C.UTF-8";
   };
 
-  # No checkout to link into: each config path is copied into the store by
-  # content, so the image only changes when one of them does.
-  _module.args = {
-    inherit homeDir;
-    link =
-      relativePath:
-      builtins.path {
-        name = lib.strings.sanitizeDerivationName (baseNameOf relativePath);
-        path = ../.. + "/${relativePath}";
-      };
-  };
+  _module.args = { inherit homeDir link; };
 
   programs = {
     # History lives on the container's named volume.
@@ -50,8 +62,6 @@ in
 
   # ~/.config/gh is a volume holding the container's own login.
   xdg.configFile."gh/config.yml".enable = false;
-  # post_install.py writes the container's own ignore file there.
-  home.file.".gitignore_global".enable = false;
 
   # The manual would be built for Linux and never read.
   manual.manpages.enable = false;
