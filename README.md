@@ -169,9 +169,9 @@ To see where startup time goes, run `AGENT_TIMING=1 agent fleet --no-update -- t
 The launcher prints phase times; the container startup hook also times updates
 and Codex authentication. Timings omit command arguments and credentials.
 
-Each container records the template package it was built from. When `make
-switch` changes the image or its allowlist, the next launch rebuilds that
-container using Docker's layer cache. Named history and login volumes are
+Each container records what its profile was built from. When `make switch`
+changes that profile's image or allowlist, the next launch replaces the
+container. Named history and login volumes are
 preserved; changes made only to the old container filesystem are discarded.
 `--rebuild` forces this.
 

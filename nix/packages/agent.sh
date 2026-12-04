@@ -493,12 +493,14 @@ launch() {
   # A single-file bind keeps the file it was given: one replaced since, as
   # against edited in place, is a different file and needs a new container.
   template="$(<"$AGENT_DEVC/share/agent-devcontainer/$profile.fingerprint")" || return 1
-  local bound="$AGENT_DOTFILES" source
+  local bound="$AGENT_DOTFILES" source root
   [[ "$profile" != audit ]] || bound="${config%/*}/dotfiles"
+  root="$(realpath -- "$bound")" || return 1
   while read -r source; do
-    # Checked before anything is removed: Docker would refuse the bind anyway.
-    [[ -f "$bound$source" && -r "$bound$source" ]] \
-      || { echo "not a readable file, and the container binds it: $bound$source" >&2; return 1; }
+    # Checked before anything is removed: Docker would refuse the bind
+    # anyway, and the VM sees a link's target only inside the checkout.
+    [[ -f "$bound$source" && -r "$bound$source" && "$(realpath -- "$bound$source")" == "$root/"* ]] \
+      || { echo "not a readable file inside $bound, and the container binds it: $bound$source" >&2; return 1; }
     template+=":$(stat -L -c '%d.%i' -- "$bound$source")" || return 1
   done < <(jq -r '.mounts[]? | capture("source=\\$\\{localEnv:DOTFILES_PATH\\}(?<path>[^,]+),")? | .path' "$config")
   if [[ "${REBUILD:-0}" != 1 && -n "$id" && "$built" != "$template" ]]; then
