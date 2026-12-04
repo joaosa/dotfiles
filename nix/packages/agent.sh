@@ -242,7 +242,7 @@ release_image_probe() {
 # launch_lock <profile>: one launch at a time prepares a pinned-image profile,
 # from checking its image to creating its container. Launchers from two
 # system generations share the staged config path and prune each other's tags.
-AGENT_LAUNCH_LOCK=""
+AGENT_LAUNCH_LOCK="" AGENT_EXEC_DIR=""
 launch_lock() {
   [[ -z "$AGENT_LAUNCH_LOCK" ]] || return 0
   local lock="$HOME/.cache/agent-devcontainer/$1.lock"
@@ -250,8 +250,9 @@ launch_lock() {
   [[ ! -L "$lock" ]] || { echo "refusing symlinked lock file: $lock" >&2; return 1; }
   # The kernel holds the lock on this descriptor: taken atomically, and
   # dropped when the launcher exits however it dies.
+  # -I: never import from the working directory, which may be the checkout.
   exec 9>"$lock" || return 1
-  python3 -c 'import fcntl, sys
+  python3 -I -c 'import fcntl, sys
 try:
     fcntl.flock(9, fcntl.LOCK_EX | fcntl.LOCK_NB)
 except OSError:
@@ -262,12 +263,12 @@ except OSError:
 # Unlocks this launch's own descriptor only, so it is safe to repeat.
 launch_unlock() {
   [[ -n "$AGENT_LAUNCH_LOCK" ]] || return 0
-  python3 -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_UN)' 2>/dev/null || true
+  python3 -I -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_UN)' 2>/dev/null || true
   exec 9>&-
   AGENT_LAUNCH_LOCK=""
 }
 # Also on any early exit between verifying the image and starting the container.
-trap 'release_image_probe; launch_unlock' EXIT
+trap 'release_image_probe; launch_unlock; [[ -z "$AGENT_EXEC_DIR" ]] || rm -rf "$AGENT_EXEC_DIR"' EXIT
 
 # ensure_image <profile>: for a profile pinned to a Nix-built image, make sure
 # the selected VM has it. The Mac only evaluated the image; a Nix container in
@@ -436,7 +437,7 @@ launch() {
       cmd=(sh -c 'cd -- "$1" && shift && exec "$@"' agent-shell "/workspace/${cwd#"$root/"}" "${cmd[@]}")
     fi
   fi
-  local config identity listing template id="" built="" rc=0
+  local config exec_config identity listing template id="" built="" rc=0
   local -a identity_args up_args=() hidden=()
 
   # A VM someone started without the managed audit config may share these.
@@ -459,6 +460,14 @@ launch() {
   [[ -z "${AGENT_IMAGE_REF[$profile]:-}" ]] || launch_lock "$profile" || return 1
   ensure_image "$profile" || return 1
   config="$(stage "$profile")" || return 1
+  # The lock ends once the container exists; the session then attaches with
+  # its own copy, whatever a later launch stages at the shared path.
+  exec_config="$config"
+  if [[ -n "$AGENT_LAUNCH_LOCK" ]]; then
+    AGENT_EXEC_DIR="$(mktemp -d)" || return 1
+    cp -- "$config" "$AGENT_EXEC_DIR/devcontainer.json" || return 1
+    exec_config="$AGENT_EXEC_DIR/devcontainer.json"
+  fi
 
   # devcontainerId hashes the id-labels, so the account label isolates the volumes too.
   identity="$(identity_profile "$profile" "$claude_profile")"
@@ -508,7 +517,7 @@ launch() {
     launch_unlock
     ((up_rc == 0)) || exit 1
     timing "container startup"
-    devcontainer exec --workspace-folder "$dir" --config "$config" \
+    devcontainer exec --workspace-folder "$dir" --config "$exec_config" \
       "${identity_args[@]}" "${cmd[@]}"
   )
 }

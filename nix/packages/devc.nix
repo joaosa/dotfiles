@@ -126,11 +126,14 @@ stdenvNoCC.mkDerivation {
     ${lib.concatStrings (
       lib.mapAttrsToList (profile: settings: ''
         ${python3}/bin/python3 -m json.tool ${profileJSON profile settings} "$templates/${profile}.devcontainer.json"
-        # What a container of this profile was created from: its config, the
-        # staged files it binds, and the build context too unless a pinned
-        # image stands in for it.
-        (cd "$templates" && cat ${profile}.devcontainer.json dotfiles/config/git/gitconfig dotfiles/config/agents/CLAUDE.md ${
-          lib.optionalString (!(images ? ${profile})) (lib.escapeShellArgs templateFiles)
+        # What a container of this profile was created from: its config, and
+        # either the build context or, where a pinned image stands in for
+        # that, the staged copies it binds in place of the live checkout.
+        (cd "$templates" && cat ${profile}.devcontainer.json ${
+          if images ? ${profile} then
+            "dotfiles/config/git/gitconfig dotfiles/config/agents/CLAUDE.md"
+          else
+            lib.escapeShellArgs templateFiles
         } | sha256sum | cut -d' ' -f1) > "$templates/${profile}.fingerprint"
       '') profiles
     )}
