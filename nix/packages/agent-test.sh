@@ -5,7 +5,6 @@ set -euo pipefail
 
 agent="$1"
 post_start="$2"
-dotfiles="$3"
 devc="$(sed -n 's/^AGENT_DEVC=//p' "$(realpath "$agent")")"
 work="$(mktemp -d)"
 export HOME="$work/home" USER=tester
@@ -54,7 +53,6 @@ case "$1" in
     fi
     # The stub runs probes locally, where every host path exists; the audit VM
     # sees none of the paths it must hide unless AUDIT_LEAK is set.
-    [[ "$1" == sh && -n "${VM_BIND_RC:-}" && "$3" == *"exit 6"* ]] && exit "$VM_BIND_RC"
     [[ "$1" == sh && "$profile" == audit && "$3" != '\''test ! -e "$1"'\'' && -z "${AUDIT_LEAK:-}" ]] && exec "${@:1:6}"
     [[ "$1" == sh && "$3" == '\''test ! -e "$1"'\'' ]] && exit "${VM_HIDES_RC:-0}"
     [[ "$1" == sh ]] && exec "${@//\/run\/host-services\/ssh-auth.sock/}"
@@ -72,7 +70,7 @@ esac'
 stub ssh-add 'echo "ssh-add $*" >>"$LOG"; [[ "$1" == -l ]] && echo "256 SHA256:fp key (ED25519)"; exit 0'
 stub ssh-keygen 'echo "256 SHA256:fp key (ED25519)"'
 stub security 'echo "security $*" >>"$LOG"; [[ "$*" == *codex* ]] && exit 44; echo "token-for-${*: -2:1}-padded-to-twenty-chars"'
-stub devcontainer 'echo "devcontainer $* | token=${CLAUDE_CODE_OAUTH_TOKEN:-none} dotfiles=${DOTFILES_PATH:-} org=${AGENT_ORG:-} devc=${AGENT_DEVC:-} template=${AGENT_TEMPLATE:-} skip_update=${AGENT_SKIP_UPDATE:-0} host=${DOCKER_HOST:-} ctx=${DOCKER_CONTEXT:-}" >>"$LOG"
+stub devcontainer 'echo "devcontainer $* | token=${CLAUDE_CODE_OAUTH_TOKEN:-none} dotfiles=${DOTFILES_PATH:-} org=${AGENT_ORG:-} devc=${AGENT_DEVC:-} skip_update=${AGENT_SKIP_UPDATE:-0} host=${DOCKER_HOST:-} ctx=${DOCKER_CONTEXT:-}" >>"$LOG"
 if [[ "$1" == exec ]]; then
   printf "%s\0" "$@" >"$EXEC_LOG"
   exit "${EXEC_RC:-0}"
@@ -221,7 +219,7 @@ exec_ends_with /usr/local/bin/wait-ready.sh claude --help
 expect 0 "" -- fleet acme
 called "devcontainer up --workspace-folder $org"
 called "--id-label agent.devcontainer.profile=fleet | token=token-for-svc-main"
-called "dotfiles=$dotfiles org=acme devc=$devc"
+called "dotfiles=/dotfiles org=acme devc=$devc"
 called "agent.devcontainer.profile=fleet zsh |"
 not_called "colima start"
 not_called "colima status"
@@ -300,20 +298,12 @@ called "skip_update=0"
 EXEC_RC=7 expect 7 "" -- fleet acme
 
 # Stale detection: rebuild when the container's template label differs.
-expect 0 "" -- fleet acme
-fleet_template="$(sed -n 's/.* template=\([^ ]*\) .*/\1/p' "$log" | head -n 1)"
-[[ "$fleet_template" == "$(<"$devc/share/agent-devcontainer/fleet.fingerprint")":* ]] \
-  || fail "fleet template label lacks its fingerprint: $fleet_template"
+fleet_template="$(<"$devc/share/agent-devcontainer/fleet.fingerprint")"
 DOCKER_PS=c1 DOCKER_DEVC="$fleet_template" CWD="$org" expect 0 "" -- fleet -p alt
 not_called "--remove-existing-container"
 DOCKER_PS=c1 DOCKER_DEVC=/nix/store/old-devc expect 0 "templates changed" -- fleet acme
 called "--remove-existing-container"
 DOCKER_PS=c1 expect 0 "templates changed" -- fleet acme
-# A bound file the VM cannot read stops the launch with the container intact.
-DOCKER_PS=c1 VM_BIND_RC=6 expect 1 "cannot read a file the container binds" -- fleet acme
-not_called "devcontainer up"
-DOCKER_PS=c1 DOCKER_DEVC="$fleet_template" VM_BIND_RC=6 expect 1 "the existing container is kept" -- fleet --rebuild acme
-not_called "devcontainer up"
 
 # Agents left running after the shell exits.
 DOCKER_PS=c1 DOCKER_DEVC="$fleet_template" DOCKER_TOP="node /usr/local/bin/claude" expect 0 "agent stop acme" -- fleet acme

@@ -182,7 +182,8 @@ preflight() {
       [[ -r "$HOME/.colima/audit/colima.yaml" ]] \
         || die "audit colima config missing: $HOME/.colima/audit/colima.yaml (run make switch)"
       # Never the SSH agent, and never the active Docker context.
-      colima start --profile audit --activate=false --ssh-agent=false \
+      # 9>&-: the VM's daemons outlive this launch and must not hold its lock.
+      colima start --profile audit --activate=false --ssh-agent=false 9>&- \
         || die "could not start the audit Colima VM; run agent doctor"
     else
       colima start --ssh-agent || die "could not start Colima; run agent doctor"
@@ -496,37 +497,10 @@ launch() {
     || { echo "could not list containers; run agent doctor" >&2; return 1; }
   read -r id built <<<"$listing" || true
   # Per profile, so a new audit image does not rebuild fleet's containers.
-  # A single-file bind keeps the file it was given: one replaced since, as
-  # against edited in place, is a different file and needs a new container.
   template="$(<"$AGENT_DEVC/share/agent-devcontainer/$profile.fingerprint")" || return 1
-  local bound="$AGENT_DOTFILES" source root unreadable binds
-  local -a sources=()
-  [[ "$profile" != audit ]] || bound="${config%/*}/dotfiles"
-  root="$(realpath -- "$bound")" || return 1
-  binds="$(jq -r '.mounts[]? | capture("source=\\$\\{localEnv:DOTFILES_PATH\\}(?<path>[^,]+),")? | .path' "$config")" \
-    || { echo "could not read the staged container config: $config" >&2; return 1; }
-  while read -r source; do
-    [[ -n "$source" ]] || continue
-    # Checked before anything is removed: Docker would refuse the bind
-    # anyway, and the VM sees a link's target only inside the checkout.
-    [[ -f "$bound$source" && -r "$bound$source" && "$(realpath -- "$bound$source")" == "$root/"* ]] \
-      || { echo "not a readable file inside $bound, and the container binds it: $bound$source" >&2; return 1; }
-    # The inode alone: a volume's device number can change across remounts.
-    template+=":$(stat -L -c '%i' -- "$bound$source")" || return 1
-    sources+=("$bound$source")
-  done <<<"$binds"
-  # Every profile binds some; none means the config was read mid-write.
-  ((${#sources[@]} > 0)) || { echo "the staged container config lists no bound files: $config" >&2; return 1; }
   if [[ "${REBUILD:-0}" != 1 && -n "$id" && "$built" != "$template" ]]; then
     echo "Container templates changed since it was built; rebuilding (logins and history are kept, other container changes are not)." >&2
     REBUILD=1
-  fi
-  if [[ "${REBUILD:-0}" == 1 && -n "$id" ]]; then
-    # The VM's view decides whether the replacement can be created at all.
-    # shellcheck disable=SC2016
-    unreadable="$(colima ssh --profile "$VM" -- sh -c \
-      'for p; do [ -f "$p" ] && [ -r "$p" ] || { echo "$p"; exit 6; }; done' _ "${sources[@]}" 2>/dev/null)" \
-      || { echo "the $VM VM cannot read a file the container binds${unreadable:+: $unreadable}; the existing container is kept" >&2; return 1; }
   fi
   [[ "${REBUILD:-0}" != 1 ]] || up_args+=(--remove-existing-container)
   timing "workspace setup"
