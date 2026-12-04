@@ -46,8 +46,9 @@ in
   # g-prefixed coreutils (gls, gdate, ...) for scripts that expect the
   # Homebrew-style names; the unprefixed GNU tools above already come first
   # on PATH. The remaining GNU tools without a prefixed nixpkgs variant get
-  # wrappers below.
-  pkgs.coreutils-prefixed
+  # wrappers below. Below coreutils' own priority of 10: on Linux both ship
+  # libexec/coreutils/libstdbuf.so.
+  (pkgs.lib.setPrio 15 pkgs.coreutils-prefixed)
   pkgs.crane
   # Shadows Apple's curl, whose LibreSSL ignores the bundle's distrust markers;
   # this one reads NIX_SSL_CERT_FILE. pkgs.openssl below does the same for openssl.
