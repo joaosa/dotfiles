@@ -503,6 +503,20 @@ launch() {
     echo "Container templates changed since it was built; rebuilding (logins and history are kept, other container changes are not)." >&2
     REBUILD=1
   fi
+  if [[ "${REBUILD:-0}" == 1 && -n "$id" ]]; then
+    # Docker removes the old container before it finds a bind source gone,
+    # so the VM confirms each one first. An unreadable config stops here too.
+    local bound="$AGENT_DOTFILES" binds missing
+    local -a sources
+    [[ "$profile" != audit ]] || bound="${config%/*}/dotfiles"
+    binds="$(jq -r --arg root "$bound" '.mounts[]? | capture("source=\\$\\{localEnv:DOTFILES_PATH\\}(?<path>[^,]+),")? | $root + .path' "$config")" \
+      && [[ -n "$binds" ]] || { echo "could not read the bound files from the staged config: $config" >&2; return 1; }
+    mapfile -t sources <<<"$binds"
+    # shellcheck disable=SC2016
+    missing="$(colima ssh --profile "$VM" -- sh -c \
+      'for p; do [ -f "$p" ] && [ -r "$p" ] || { echo "$p"; exit 6; }; done' _ "${sources[@]}" 2>/dev/null)" \
+      || { echo "the $VM VM cannot read a file the container binds${missing:+: $missing}; the existing container is kept" >&2; return 1; }
+  fi
   [[ "${REBUILD:-0}" != 1 ]] || up_args+=(--remove-existing-container)
   timing "workspace setup"
 
@@ -542,8 +556,15 @@ launch() {
       || { echo "devcontainer up did not report its container; refusing to attach by label" >&2; exit 1; }
     timing "container startup"
     if [[ -n "$container" ]]; then
-      [[ "$(docker inspect -f '{{.State.Running}}' "$container" 2>/dev/null)" == true ]] \
-        || { echo "another launch replaced this workspace's container before it could be attached; run the command again" >&2; exit 1; }
+      local state
+      if ! state="$(docker inspect -f '{{.State.Running}}' "$container" 2>&1)"; then
+        [[ "$state" == *"No such"* ]] \
+          || { echo "could not inspect this launch's container: $state" >&2; exit 1; }
+        echo "another launch replaced this workspace's container before it could be attached; run the command again" >&2
+        exit 1
+      fi
+      [[ "$state" == true ]] \
+        || { echo "this workspace's container stopped before it could be attached; run the command again" >&2; exit 1; }
       # Through the image's gate, in case the container was restarted since.
       devcontainer exec --container-id "$container" --workspace-folder "$dir" \
         --config "$exec_config" /usr/local/bin/wait-ready.sh "${cmd[@]}"

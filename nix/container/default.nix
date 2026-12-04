@@ -88,6 +88,7 @@ let
         systemEnv
         pkgs.dockerTools.usrBinEnv
         pkgs.dockerTools.caCertificates
+        pkgs.tzdata
       ];
       maxLayers = 120;
       # Real files, not store symlinks: the applier rejects symlinked inputs.
@@ -144,6 +145,7 @@ let
           "PATH=/usr/local/bin:/bin"
           "DEVCONTAINER=true"
           "SHELL=/bin/zsh"
+          "TZDIR=${pkgs.tzdata}/share/zoneinfo"
           "SSL_CERT_FILE=/etc/ssl/certs/ca-bundle.crt"
           "NIX_SSL_CERT_FILE=/etc/ssl/certs/ca-bundle.crt"
           "NIX_LD=${pkgs.stdenv.cc.bintools.dynamicLinker}"

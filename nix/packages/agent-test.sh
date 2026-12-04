@@ -5,6 +5,7 @@ set -euo pipefail
 
 agent="$1"
 post_start="$2"
+dotfiles="$3"
 devc="$(sed -n 's/^AGENT_DEVC=//p' "$(realpath "$agent")")"
 work="$(mktemp -d)"
 export HOME="$work/home" USER=tester
@@ -53,6 +54,7 @@ case "$1" in
     fi
     # The stub runs probes locally, where every host path exists; the audit VM
     # sees none of the paths it must hide unless AUDIT_LEAK is set.
+    [[ "$1" == sh && -n "${VM_BIND_RC:-}" && "$3" == *"exit 6"* ]] && exit "$VM_BIND_RC"
     [[ "$1" == sh && "$profile" == audit && "$3" != '\''test ! -e "$1"'\'' && -z "${AUDIT_LEAK:-}" ]] && exec "${@:1:6}"
     [[ "$1" == sh && "$3" == '\''test ! -e "$1"'\'' ]] && exit "${VM_HIDES_RC:-0}"
     [[ "$1" == sh ]] && exec "${@//\/run\/host-services\/ssh-auth.sock/}"
@@ -89,7 +91,10 @@ case "$1" in
     elif [[ "$*" == *agent.devcontainer.devc* ]]; then echo "$DOCKER_PS ${DOCKER_DEVC:-}"
     else echo table; fi ;;
   top) echo "${DOCKER_TOP:-zsh}" ;;
-  inspect) [[ -n "${CONTAINER_GONE:-}" ]] || echo true ;;
+  inspect)
+    [[ -z "${CONTAINER_GONE:-}" ]] || { echo "Error: No such object: cid123" >&2; exit 1; }
+    [[ -z "${INSPECT_ERROR:-}" ]] || { echo "Cannot connect to the Docker daemon" >&2; exit 1; }
+    echo "${CONTAINER_RUNNING:-true}" ;;
   # The pinned image exists once a build has loaded it.
   image)
     case "$2" in
@@ -219,7 +224,7 @@ exec_ends_with /usr/local/bin/wait-ready.sh claude --help
 expect 0 "" -- fleet acme
 called "devcontainer up --workspace-folder $org"
 called "--id-label agent.devcontainer.profile=fleet | token=token-for-svc-main"
-called "dotfiles=/dotfiles org=acme devc=$devc"
+called "dotfiles=$dotfiles org=acme devc=$devc"
 called "agent.devcontainer.profile=fleet zsh |"
 not_called "colima start"
 not_called "colima status"
@@ -304,6 +309,14 @@ not_called "--remove-existing-container"
 DOCKER_PS=c1 DOCKER_DEVC=/nix/store/old-devc expect 0 "templates changed" -- fleet acme
 called "--remove-existing-container"
 DOCKER_PS=c1 expect 0 "templates changed" -- fleet acme
+called "$dotfiles/config/git/id_ed25519.pub"
+# A bound file the VM cannot read stops a rebuild with the container intact.
+DOCKER_PS=c1 VM_BIND_RC=6 expect 1 "cannot read a file the container binds" -- fleet acme
+not_called "devcontainer up"
+DOCKER_PS=c1 DOCKER_DEVC="$fleet_template" VM_BIND_RC=6 expect 1 "the existing container is kept" -- fleet --rebuild acme
+not_called "devcontainer up"
+# Nothing is checked, or lost, when there is no container to replace.
+VM_BIND_RC=6 expect 0 "" -- fleet acme
 
 # Agents left running after the shell exits.
 DOCKER_PS=c1 DOCKER_DEVC="$fleet_template" DOCKER_TOP="node /usr/local/bin/claude" expect 0 "agent stop acme" -- fleet acme
@@ -329,6 +342,10 @@ not_called "$default_host"
 CWD="$audited" UP_NO_ID=1 expect 1 "devcontainer up did not report its container" -- audit
 not_called "devcontainer exec"
 CWD="$audited" CONTAINER_GONE=1 expect 1 "another launch replaced this workspace's container" -- audit
+not_called "devcontainer exec"
+CWD="$audited" CONTAINER_RUNNING=false expect 1 "container stopped before it could be attached" -- audit
+not_called "devcontainer exec"
+CWD="$audited" INSPECT_ERROR=1 expect 1 "could not inspect this launch's container: Cannot connect" -- audit
 not_called "devcontainer exec"
 for file in config/git/gitconfig config/agents/CLAUDE.md; do
   [[ -s "$HOME/.cache/agent-devcontainer/audit/dotfiles/$file" ]] || fail "audit copy not staged: $file"
@@ -370,10 +387,19 @@ not_called "docker run"
 # and a holder that dies releases it.
 exec 8>"$HOME/.cache/agent-devcontainer/audit.flock"
 python3 -c 'import fcntl; fcntl.flock(8, fcntl.LOCK_EX)'
-(sleep 2; python3 -c 'import fcntl; fcntl.flock(8, fcntl.LOCK_UN)') &
-AUDIT_VM_STATUS=Running expect 0 "Waiting for another agent audit launch" -- audit "$audited"
+: >"$log"
+(cd "$work" && AUDIT_VM_STATUS=Running "$agent" audit "$audited" >"$work/waiting.out" 2>&1) &
+waiter=$!
+# Released only once the second launch is seen waiting, however slow the runner.
+for _ in $(seq 300); do
+  grep -q "Waiting for another agent audit launch" "$work/waiting.out" && break
+  sleep 0.1
+done
+grep -q "Waiting for another agent audit launch" "$work/waiting.out" || fail "second launch did not wait for the lock"
+not_called "devcontainer up"
+python3 -c 'import fcntl; fcntl.flock(8, fcntl.LOCK_UN)'
+wait "$waiter" || fail "launch failed after the lock was released: $(cat "$work/waiting.out")"
 called "devcontainer up"
-wait
 exec 8>&-
 ln -sfn /dev/null "$HOME/.cache/agent-devcontainer/audit.flock"
 AUDIT_VM_STATUS=Running expect 1 "refusing symlinked lock file" -- audit "$audited"

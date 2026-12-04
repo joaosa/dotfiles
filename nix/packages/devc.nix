@@ -83,6 +83,10 @@ let
             # the home is linked and the firewall is settled.
             userEnvProbe = "none";
             remoteEnv = (merged.remoteEnv or { }) // images.${profile}.userEnv;
+            # The Dockerfile takes the host's timezone as a build argument.
+            containerEnv = (merged.containerEnv or { }) // {
+              TZ = merged.build.args.TZ;
+            };
             # Empty on every start, so only this start's entrypoint can signal.
             runArgs = merged.runArgs ++ [ "--tmpfs=/run/agent-devcontainer:mode=0755" ];
             postCreateCommand = waitReady + merged.postCreateCommand;
