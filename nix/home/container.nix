@@ -36,6 +36,7 @@ in
       pkgs.diffutils
       # What native crates build against, found through pkg-config.
       pkgs.cmake
+      pkgs.gnumake
       pkgs.libde265
       pkgs.sqlite.dev
       pkgs.sqlite.out

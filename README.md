@@ -185,9 +185,10 @@ the container. There is no base distribution, package manager or sudo in it.
 Nix container inside the audit VM, which builds it there and loads it into
 that VM's Docker; a launch that finds the pinned tag builds nothing. The
 builder keeps its store in the `agent-nix` Docker volume, so later builds
-only fetch what changed. Old `agent-audit` tags stay until you remove them
-with `docker image rm`, and `docker volume rm agent-nix` drops the builder's
-cache; point both at the audit VM's socket, `~/.colima/audit/docker.sock`. Fleet still builds
+only fetch what changed. Each audit launch removes superseded `agent-audit`
+tags; Docker keeps one that still backs a container until that container is
+replaced. `docker volume rm agent-nix` drops the builder's cache; point it at
+the audit VM's socket, `~/.colima/audit/docker.sock`. Fleet still builds
 the Dockerfile.
 
 Wrappers stage the trusted Dockerfile and profile in

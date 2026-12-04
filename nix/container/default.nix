@@ -160,13 +160,19 @@ let
 
   # The user's environment, stated so the profile need not run the user's
   # shell to learn it; the placeholder is the Dev Container CLI's.
-  userEnv = lib.mapAttrs (_: toString) home.config.home.sessionVariables // {
-    PATH = lib.concatStringsSep ":" (
-      [ "/home/${username}/.nix-profile/bin" ]
-      ++ home.config.home.sessionPath
-      ++ [ "\${containerEnv:PATH}" ]
-    );
-  };
+  # Plain strings: the paths are in the image, and must not make the Mac's
+  # staged profile depend on Linux store paths.
+  userEnv =
+    lib.mapAttrs (
+      _: value: builtins.unsafeDiscardStringContext (toString value)
+    ) home.config.home.sessionVariables
+    // {
+      PATH = lib.concatStringsSep ":" (
+        [ "/home/${username}/.nix-profile/bin" ]
+        ++ home.config.home.sessionPath
+        ++ [ "\${containerEnv:PATH}" ]
+      );
+    };
 
   profiles = import ./profiles.nix;
   images = lib.mapAttrs mkImage profiles;

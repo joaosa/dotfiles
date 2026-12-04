@@ -248,9 +248,19 @@ ensure_image() {
       [[ "$old" == "$ref" ]] || docker image rm "$old" &>/dev/null || true
     done < <(docker image ls --format '{{.Repository}}:{{.Tag}}' "${ref%%:*}" 2>/dev/null)
   }
+  # A load that ran out of disk still tags the image and exits 0; creating a
+  # container from it is what proves every layer unpacked.
+  usable() {
+    local probe
+    probe="$(docker create "$ref" 2>/dev/null)" || return 1
+    docker rm "$probe" &>/dev/null || true
+  }
   if docker image inspect "$ref" &>/dev/null; then
-    prune_images
-    return 0
+    if usable; then
+      prune_images
+      return 0
+    fi
+    docker image rm "$ref" &>/dev/null || true
   fi
   prune_images
   drv="${AGENT_IMAGE_DRV[$profile]}"
@@ -275,15 +285,11 @@ ensure_image() {
   ((rc == 0)) || { echo "could not build the $profile image in the $VM VM" >&2; return 1; }
   docker image inspect "$ref" &>/dev/null \
     || { echo "the $profile image build did not produce $ref" >&2; return 1; }
-  # A load that ran out of disk still tags the image and exits 0; creating a
-  # container from it is what proves every layer unpacked.
-  local probe
-  if ! probe="$(docker create "$ref" 2>/dev/null)"; then
+  if ! usable; then
     docker image rm "$ref" &>/dev/null || true
     echo "the $profile image did not unpack in the $VM VM; check its free disk" >&2
     return 1
   fi
-  docker rm "$probe" &>/dev/null || true
   prune_images
   timing "image build"
 }

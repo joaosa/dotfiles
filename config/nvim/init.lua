@@ -112,7 +112,8 @@ if vim.uv.fs_stat(lockfile) and not vim.uv.fs_access(lockfile, "W") then
   local copy = vim.fn.stdpath("state") .. "/lazy-lock.json"
   if not vim.uv.fs_stat(copy) then
     vim.fn.mkdir(vim.fs.dirname(copy), "p")
-    vim.fn.writefile(vim.fn.readfile(lockfile), copy)
+    vim.fn.writefile(vim.fn.readfile(lockfile), copy .. ".tmp")
+    vim.uv.fs_rename(copy .. ".tmp", copy)
   end
   lockfile = copy
 end
