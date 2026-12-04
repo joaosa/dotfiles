@@ -95,7 +95,9 @@ if [ "${AGENT_ENABLE_FIREWALL:-0}" = "1" ]; then
     # shellcheck source=firewall-lockdown.sh
     . /usr/local/lib/firewall-lockdown.sh
     lockdown_egress
-    v6_rules="$(ip6tables -S OUTPUT 2>/dev/null)" || v6_rules="-P OUTPUT DROP"
+    # An unreadable IPv6 chain only passes where the kernel has no IPv6.
+    v6_rules="$(ip6tables -S OUTPUT 2>/dev/null)" \
+      || { grep -q . /proc/net/if_inet6 2>/dev/null || v6_rules="-P OUTPUT DROP"; }
     if [ "$(iptables -S OUTPUT 2>/dev/null)" != "-P OUTPUT DROP" ] \
       || [ "$v6_rules" != "-P OUTPUT DROP" ]; then
       log "FATAL: firewall failed to apply and egress could not be locked down"

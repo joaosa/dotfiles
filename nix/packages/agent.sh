@@ -263,6 +263,16 @@ ensure_image() {
     docker image rm "$ref" &>/dev/null || true
   fi
   prune_images
+  # The load holds the image twice over, as layers and unpacked, beside the
+  # one still in use; a VM created with a smaller disk needs a restart first.
+  local free_kb
+  free_kb="$(docker run --rm --log-driver none -v agent-nix:/nix "$AGENT_NIX_IMAGE" \
+    df -Pk /nix </dev/null 2>/dev/null | awk 'NR == 2 { print $4 }')"
+  if [[ "$free_kb" =~ ^[0-9]+$ ]] && ((free_kb < AGENT_IMAGE_FREE_KB)); then
+    echo "the $VM VM has $((free_kb / 1048576)) GiB free and the $profile image build needs $((AGENT_IMAGE_FREE_KB / 1048576));" \
+      "free space there, or apply a larger disk from its colima.yaml with colima stop and start" >&2
+    return 1
+  fi
   drv="${AGENT_IMAGE_DRV[$profile]}"
   echo "Building the $profile image in the $VM VM; the first build downloads its packages." >&2
   # The derivation and its build inputs travel as a binary cache: thousands

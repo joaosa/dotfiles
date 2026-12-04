@@ -95,7 +95,12 @@ case "$1" in
       rm) ;;
       *) [[ -e "$HOME/.image-loaded" ]] ;;
     esac ;;
-  run) cat >/dev/null; exit "${IMAGE_BUILD_RC:-0}" ;;
+  run)
+    if [[ " $* " == *" df "* ]]; then
+      printf "%s\n" "Filesystem 1024-blocks Used Available Capacity Mounted" "/dev/vdb1 1 1 ${VM_FREE_KB:-99999999} 1% /nix"
+      exit 0
+    fi
+    cat >/dev/null; exit "${IMAGE_BUILD_RC:-0}" ;;
   create) [[ -z "${IMAGE_UNPACK_FAIL:-}" ]] && echo probe ;;
   load) cat >/dev/null; [[ -n "${IMAGE_LOAD_NOOP:-}" ]] || touch "$HOME/.image-loaded" ;;
 esac'
@@ -361,7 +366,10 @@ called "docker image rm $image_ref"
 not_called "devcontainer up"
 rm -f "$HOME/.image-loaded"
 AUDIT_VM_STATUS=Running NIX_COPY_RC=1 expect 1 "could not build the audit image" -- audit "$audited"
-not_called "docker run"
+not_called "docker load"
+rm -f "$HOME/.image-loaded"
+AUDIT_VM_STATUS=Running VM_FREE_KB=10485760 expect 1 "the audit VM has 10 GiB free and the audit image build needs 30" -- audit "$audited"
+not_called "nix --extra-experimental-features"
 not_called "devcontainer up"
 rm -f "$HOME/.image-loaded"
 AUDIT_VM_STATUS=Running IMAGE_LOAD_NOOP=1 expect 1 "did not produce $image_ref" -- audit "$audited"

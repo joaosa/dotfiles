@@ -46,6 +46,8 @@ let
       AGENT_PROFILE_NAMES=(${lib.escapeShellArgs (lib.attrNames profiles)})
       AGENT_TEMPLATE_FILES=(${lib.escapeShellArgs devc.templateFiles})
       AGENT_NIX_IMAGE=${lib.escapeShellArg nixImage}
+      # 30 GiB: room to load a new image beside the one in use.
+      AGENT_IMAGE_FREE_KB=31457280
       declare -A AGENT_IMAGE_REF=(${
         lib.concatStringsSep " " (lib.mapAttrsToList (name: image: "[${name}]=${image.ref}") images)
       })

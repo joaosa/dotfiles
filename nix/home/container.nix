@@ -54,10 +54,17 @@ in
       ".gitignore_global".enable = false;
     };
 
-    # The one UTF-8 locale glibc carries without a locale archive.
-    sessionVariables.LANG = lib.mkForce "C.UTF-8";
-    # Where bindgen looks for libclang.
-    sessionVariables.LIBCLANG_PATH = "${lib.getLib pkgs.libclang}/lib";
+    sessionVariables = {
+      # The one UTF-8 locale glibc carries without a locale archive.
+      LANG = lib.mkForce "C.UTF-8";
+      # Where bindgen looks for libclang, and the C headers it has no
+      # wrapper to find: clang's own first, then glibc's.
+      LIBCLANG_PATH = "${lib.getLib pkgs.libclang}/lib";
+      BINDGEN_EXTRA_CLANG_ARGS = lib.concatStringsSep " " [
+        "-isystem ${lib.getLib pkgs.libclang}/lib/clang/${lib.versions.major pkgs.libclang.version}/include"
+        "-isystem ${pkgs.glibc.dev}/include"
+      ];
+    };
   };
 
   _module.args = { inherit homeDir link; };
