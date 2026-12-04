@@ -369,8 +369,9 @@ image rather than passed as an environment variable, so the root applier
 reads it from a root-owned file the agent cannot rewrite.
 
 The package that stages these templates lives in
-[`nix/packages/devc.nix`](./nix/packages/devc.nix). The pinned `CODEX_VERSION`
-lives in the Dockerfile; its Node version follows
+[`nix/packages/devc.nix`](./nix/packages/devc.nix). Fleet's pinned `CODEX_VERSION`
+lives in the Dockerfile (audit takes Codex and Claude Code from the locked
+nixpkgs input); its Node version follows
 [`nix/packages/nodejs-bin.nix`](./nix/packages/nodejs-bin.nix) and its Go
 version [`nix/packages/go.nix`](./nix/packages/go.nix); the Go release
 digests sit in `devc.nix`.

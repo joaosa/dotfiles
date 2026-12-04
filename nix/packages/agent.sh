@@ -208,7 +208,9 @@ owned_dirs() {
     if [[ -e "$p" ]]; then
       [[ -d "$p" && -O "$p" ]] || { echo "agent cache path is not an owned directory: $p" >&2; return 1; }
     else
-      mkdir "$p" || return 1
+      # Another launch may create it first; what counts is what is there now.
+      mkdir "$p" 2>/dev/null || [[ -d "$p" && -O "$p" && ! -L "$p" ]] \
+        || { echo "could not create agent cache path: $p" >&2; return 1; }
     fi
   done
 }
@@ -510,15 +512,30 @@ launch() {
     timing "credentials"
 
     cd "$dir" || exit 1
-    local up_rc=0
-    devcontainer up --workspace-folder "$dir" --config "$config" \
-      "${identity_args[@]}" "${up_args[@]}" || up_rc=$?
+    local up_rc=0 up_out="" container=""
+    if [[ "$exec_config" == "$config" ]]; then
+      devcontainer up --workspace-folder "$dir" --config "$config" \
+        "${identity_args[@]}" "${up_args[@]}" || up_rc=$?
+    else
+      # Under the lock, note which container this launch got: the labels
+      # could name another launch's replacement by the time it attaches.
+      up_out="$(devcontainer up --workspace-folder "$dir" --config "$config" \
+        "${identity_args[@]}" "${up_args[@]}")" || up_rc=$?
+      container="$(jq -r 'select(.outcome == "success") | .containerId // empty' <<<"$up_out" 2>/dev/null | tail -n 1)" || container=""
+    fi
     release_image_probe
     launch_unlock
-    ((up_rc == 0)) || exit 1
+    ((up_rc == 0)) || { [[ -z "$up_out" ]] || echo "$up_out" >&2; exit 1; }
     timing "container startup"
-    devcontainer exec --workspace-folder "$dir" --config "$exec_config" \
-      "${identity_args[@]}" "${cmd[@]}"
+    if [[ -n "$container" ]]; then
+      [[ "$(docker inspect -f '{{.State.Running}}' "$container" 2>/dev/null)" == true ]] \
+        || { echo "another launch replaced this workspace's container before it could be attached; run the command again" >&2; exit 1; }
+      devcontainer exec --container-id "$container" --workspace-folder "$dir" \
+        --config "$exec_config" "${cmd[@]}"
+    else
+      devcontainer exec --workspace-folder "$dir" --config "$exec_config" \
+        "${identity_args[@]}" "${cmd[@]}"
+    fi
   )
 }
 
