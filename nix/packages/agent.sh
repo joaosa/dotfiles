@@ -608,6 +608,7 @@ cmd_doctor() {
   check "colima installed" command -v colima
   check "docker installed" command -v docker
   check "ssh-add installed" command -v ssh-add
+  [[ -z "${AGENT_IMAGE_REF[*]}" ]] || check "nix installed" command -v nix
   check "Docker daemon reachable|check the Docker context and colima status" docker info
   [[ ! -e /run/current-system ]] \
     || check "latest system generation is active|rerun make switch" same_generation

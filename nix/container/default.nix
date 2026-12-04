@@ -138,7 +138,9 @@ let
         User = username;
         WorkingDir = "/workspace";
         Env = [
-          "PATH=/home/${username}/.local/bin:/home/${username}/.nix-profile/bin:/usr/local/bin:/bin"
+          # Root-owned directories only: the root entrypoint resolves its
+          # tools here. The user's shell adds the home paths itself.
+          "PATH=/usr/local/bin:/bin"
           "DEVCONTAINER=true"
           "SHELL=/bin/zsh"
           "SSL_CERT_FILE=/etc/ssl/certs/ca-bundle.crt"

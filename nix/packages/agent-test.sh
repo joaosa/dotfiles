@@ -443,6 +443,7 @@ has "ok    signing key loaded"
 has "ok    keychain item svc-alt"
 has "warn  keychain item codex-api-key missing"
 has "skip  audit VM not running"
+has "ok    nix installed"
 has "1 check(s) failed"
 # A running audit VM is checked for the things it must not share.
 AUDIT_VM_STATUS=Running expect 1 "1 check(s) failed" -- doctor

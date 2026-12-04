@@ -33,16 +33,22 @@ remote_gid="$(id -g vscode)"
 # 0. Home. The Nix-built image ships no home directory: Docker creates the
 #    mount points root-owned, and the image's Home Manager generation still has
 #    to be linked in. Once per container; an image without a generation skips it.
+#    The marker is root's, outside the home, so the agent cannot rerun this.
 generation=/etc/agent-devcontainer/generation
-if [ -e "$generation/home-files" ] \
-  && [ "$(readlink /home/vscode/.nix-profile 2>/dev/null)" != "$(readlink -f "$generation/home-path")" ]; then
-  mkdir -p /home/vscode/.local/bin
-  cp -a --no-preserve=mode,ownership --remove-destination "$generation/home-files/." /home/vscode/ \
-    || log "warning: could not link the home generation"
-  ln -sfn "$(readlink -f "$generation/home-path")" /home/vscode/.nix-profile
-  # -xdev stays on the container's own filesystem, off the volumes and binds.
-  find /home/vscode -xdev -user 0 -exec chown -h "$remote_uid:$remote_gid" {} + 2>/dev/null || true
-  log "home linked to the image's generation"
+home_marker=/var/lib/agent-devcontainer/home-linked
+if [ -e "$generation/home-files" ] && [ ! -e "$home_marker" ]; then
+  if mkdir -p /home/vscode/.local/bin "${home_marker%/*}" \
+    && cp -a --no-preserve=mode,ownership --remove-destination "$generation/home-files/." /home/vscode/ \
+    && ln -sfn "$(readlink -f "$generation/home-path")" /home/vscode/.nix-profile; then
+    # -xdev stays on the container's own filesystem, off the volumes and
+    # binds; a file with a second link could be root's own, linked in.
+    find /home/vscode -xdev -user 0 \( -type d -o -links 1 \) \
+      -exec chown -h "$remote_uid:$remote_gid" {} + 2>/dev/null || true
+    : >"$home_marker"
+    log "home linked to the image's generation"
+  else
+    log "warning: could not link the home generation; the next start retries"
+  fi
 fi
 for dir in /home/vscode/.claude /home/vscode/.codex /home/vscode/.config/gh /commandhistory; do
   [ -e "$dir" ] && [ "$(stat -c '%u' "$dir")" != "$remote_uid" ] || continue
