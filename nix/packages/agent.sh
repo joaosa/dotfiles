@@ -263,6 +263,11 @@ ensure_image() {
   ((rc == 0)) || { echo "could not build the $profile image in the $VM VM" >&2; return 1; }
   docker image inspect "$ref" &>/dev/null \
     || { echo "the $profile image build did not produce $ref" >&2; return 1; }
+  # Superseded tags hold gigabytes; one still backing a container stays.
+  local old
+  while read -r old; do
+    [[ "$old" == "$ref" ]] || docker image rm "$old" &>/dev/null || true
+  done < <(docker image ls --format '{{.Repository}}:{{.Tag}}' "${ref%%:*}" 2>/dev/null)
   timing "image build"
 }
 

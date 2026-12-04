@@ -28,7 +28,6 @@ fi
 ready=/run/agent-devcontainer/ready
 mkdir -p "${ready%/*}"
 rm -f "$ready"
-home_ok=1
 
 # 1. Volume ownership. The named volumes mount root-owned on first create; make
 #    them writable by the remote user. The top-dir uid guard keeps the recursive
@@ -55,8 +54,9 @@ if [ -e "$generation/home-files" ] && [ ! -e "$home_marker" ]; then
     : >"$home_marker"
     log "home linked to the image's generation"
   else
-    log "FATAL: could not link the home generation; the next start retries"
-    home_ok=0
+    # Exit, so the next launch restarts this script and tries again.
+    log "FATAL: could not link the home generation; refusing to start"
+    exit 1
   fi
 fi
 for dir in /home/vscode/.claude /home/vscode/.codex /home/vscode/.config/gh /commandhistory; do
@@ -90,6 +90,17 @@ fi
 if [ "${AGENT_ENABLE_FIREWALL:-0}" = "1" ]; then
   log "outbound firewall: strict"
   if ! /usr/local/bin/apply-firewall.sh; then
+    # A killed applier never ran its own trap: lock down again here, and
+    # refuse to start unless the drop policy is really all that is left.
+    # shellcheck source=firewall-lockdown.sh
+    . /usr/local/lib/firewall-lockdown.sh
+    lockdown_egress
+    v6_rules="$(ip6tables -S OUTPUT 2>/dev/null)" || v6_rules="-P OUTPUT DROP"
+    if [ "$(iptables -S OUTPUT 2>/dev/null)" != "-P OUTPUT DROP" ] \
+      || [ "$v6_rules" != "-P OUTPUT DROP" ]; then
+      log "FATAL: firewall failed to apply and egress could not be locked down"
+      exit 1
+    fi
     log "FATAL: firewall failed to apply; egress is locked down fail-closed"
   fi
 else
@@ -100,9 +111,7 @@ fi
 # this to `sleep infinity`, the keep-alive that overrideCommand=false suppressed.
 # Fall back to it explicitly too: `exec` with no args is a no-op, so an empty
 # command override would otherwise let PID 1 return and stop the container.
-if [ "$home_ok" = 1 ]; then
-  : >"$ready"
-  log "init complete; container ready"
-fi
+: >"$ready"
+log "init complete; container ready"
 [ "$#" -gt 0 ] || set -- sleep infinity
 exec "$@"

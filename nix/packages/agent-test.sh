@@ -89,7 +89,12 @@ case "$1" in
     else echo table; fi ;;
   top) echo "${DOCKER_TOP:-zsh}" ;;
   # The pinned image exists once a build has loaded it.
-  image) [[ -e "$HOME/.image-loaded" ]] ;;
+  image)
+    case "$2" in
+      ls) printf "%s\n" agent-audit:superseded "${KEEP_REF:-}" ;;
+      rm) ;;
+      *) [[ -e "$HOME/.image-loaded" ]] ;;
+    esac ;;
   run) cat >/dev/null; exit "${IMAGE_BUILD_RC:-0}" ;;
   load) cat >/dev/null; [[ -n "${IMAGE_LOAD_NOOP:-}" ]] || touch "$HOME/.image-loaded" ;;
 esac'
@@ -232,7 +237,7 @@ for profile in fleet audit; do
     and ((.mounts | index("source=/run/host-services/ssh-auth.sock,target=/run/host-services/ssh-auth.sock,type=bind")) != null) == ($p == "fleet")
     and (.containerEnv.CLAUDE_BYPASS_PERMISSIONS == "1") == ($p == "fleet")
     and (.containerEnv.SSH_AUTH_SOCK == "/run/host-services/ssh-auth.sock") == ($p == "fleet")
-    and ((.remoteEnv // {} | del(.PATH) | length) > 0) == ($p == "fleet")
+    and (.userEnvProbe == "none") == ($p == "audit")
     and (.remoteEnv.CLAUDE_CODE_OAUTH_TOKEN == "${localEnv:CLAUDE_CODE_OAUTH_TOKEN:}") == ($p == "fleet")
     and (.remoteEnv.CODEX_API_KEY == "${localEnv:CODEX_API_KEY:}") == ($p == "fleet")
   ' "$HOME/.cache/agent-devcontainer/$profile/devcontainer.json" >/dev/null ||
@@ -334,11 +339,14 @@ if grep -qE '"(build|features)"' "$devc/share/agent-devcontainer/audit.devcontai
   fail "audit devcontainer.json still builds an image"
 fi
 rm -f "$HOME/.image-loaded"
+export KEEP_REF="$image_ref"
 AUDIT_VM_STATUS=Running expect 0 "Building the audit image in the audit VM" -- audit "$audited"
 called "nix --extra-experimental-features nix-command copy --to file://"
 called "compression=none $image_drv"
 called "docker run --rm -i --log-driver none -v agent-nix:/nix nixos/nix@sha256:"
 called "docker load | $audit_host"
+called "docker image rm agent-audit:superseded"
+not_called "docker image rm $image_ref"
 called "devcontainer up"
 AUDIT_VM_STATUS=Running expect 0 "" -- audit "$audited"
 not_called "docker run"

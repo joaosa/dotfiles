@@ -77,13 +77,13 @@ let
           ]
           // {
             image = images.${profile}.ref;
-            # The CLI can probe the user's environment before the root
-            # entrypoint has linked the home, so name the profile outright
+            # The CLI's environment probe runs the user's shell, whose startup
+            # files a restarted container's last session could have rewritten,
+            # before the firewall is back up. State the environment instead,
             # and hold the user's commands until the entrypoint signals that
             # the home is linked and the firewall is settled.
-            remoteEnv = (merged.remoteEnv or { }) // {
-              PATH = "/home/vscode/.nix-profile/bin:/home/vscode/.local/bin:/home/vscode/.cargo/bin:/home/vscode/.go/bin:\${containerEnv:PATH}";
-            };
+            userEnvProbe = "none";
+            remoteEnv = (merged.remoteEnv or { }) // images.${profile}.userEnv;
             # Empty on every start, so only this start's entrypoint can signal.
             runArgs = merged.runArgs ++ [ "--tmpfs=/run/agent-devcontainer:mode=0755" ];
             postCreateCommand = waitReady + merged.postCreateCommand;

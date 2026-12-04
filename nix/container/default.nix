@@ -155,6 +155,17 @@ let
   pin = image: {
     ref = "${image.imageName}:${image.imageTag}";
     drv = builtins.unsafeDiscardOutputDependency image.drvPath;
+    inherit userEnv;
+  };
+
+  # The user's environment, stated so the profile need not run the user's
+  # shell to learn it; the placeholder is the Dev Container CLI's.
+  userEnv = lib.mapAttrs (_: toString) home.config.home.sessionVariables // {
+    PATH = lib.concatStringsSep ":" (
+      [ "/home/${username}/.nix-profile/bin" ]
+      ++ home.config.home.sessionPath
+      ++ [ "\${containerEnv:PATH}" ]
+    );
   };
 
   profiles = import ./profiles.nix;
