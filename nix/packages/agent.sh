@@ -272,7 +272,9 @@ ensure_image() {
   local free_kb
   free_kb="$(docker run --rm --log-driver none -v agent-nix:/nix "$AGENT_NIX_IMAGE" \
     df -Pk /nix </dev/null 2>/dev/null | awk 'NR == 2 { print $4 }')"
-  if [[ "$free_kb" =~ ^[0-9]+$ ]] && ((free_kb < AGENT_IMAGE_FREE_KB)); then
+  [[ "$free_kb" =~ ^[0-9]+$ ]] \
+    || { echo "could not read the $VM VM's free disk; it may be too full to start a container" >&2; return 1; }
+  if ((free_kb < AGENT_IMAGE_FREE_KB)); then
     echo "the $VM VM has $((free_kb / 1048576)) GiB free and the $profile image build needs $((AGENT_IMAGE_FREE_KB / 1048576));" \
       "free space there, or apply a larger disk from its colima.yaml with colima stop and start" >&2
     return 1

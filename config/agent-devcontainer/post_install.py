@@ -4,6 +4,7 @@
 import contextlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tomllib
@@ -211,6 +212,8 @@ node_modules/
         encoding="utf-8",
     )
 
+    # The distribution's path, or wherever the Nix image's profile has it.
+    ssh_keygen = shutil.which("ssh-keygen") or "/usr/bin/ssh-keygen"
     local_config = f"""\
 [include]
     path = {host_gitconfig}
@@ -235,7 +238,7 @@ node_modules/
     colorMoved = default
 
 [gpg "ssh"]
-    program = /usr/bin/ssh-keygen
+    program = {ssh_keygen}
 """
 
     if os.environ.get("AGENT_DISABLE_GIT_SIGNING") == "1":

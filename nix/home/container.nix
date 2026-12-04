@@ -31,10 +31,12 @@ in
     packages = [
       pkgs.claude-code
       pkgs.codex
-      # The linker Rust and cgo drive, cmp, diff and the pager: macOS has its own.
+      # The linker Rust and cgo drive, cmp, diff, the pager and ssh-keygen:
+      # macOS has its own.
       pkgs.gcc
       pkgs.diffutils
       pkgs.less
+      pkgs.openssh
       # What native crates build against, found through pkg-config.
       pkgs.cmake
       pkgs.gnumake

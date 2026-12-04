@@ -114,7 +114,9 @@ if vim.uv.fs_stat(lockfile) and not vim.uv.fs_access(lockfile, "W") then
     vim.fn.mkdir(vim.fs.dirname(copy), "p")
     local staged = copy .. "." .. vim.uv.os_getpid()
     vim.fn.writefile(vim.fn.readfile(lockfile), staged)
-    vim.uv.fs_rename(staged, copy)
+    -- A link fails where a rename would replace another process's copy
+    vim.uv.fs_link(staged, copy)
+    vim.uv.fs_unlink(staged)
   end
   lockfile = copy
 end
