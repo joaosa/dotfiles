@@ -22,10 +22,13 @@ if [ "$(id -u)" -ne 0 ]; then
   exit 1
 fi
 
-# Lifecycle commands may wait on this root-owned signal, cleared on every
-# start and set only once the home is linked and the firewall is settled.
-ready=/run/agent-devcontainer-ready
+# Lifecycle commands may wait on this root-owned signal, set only once the
+# home is linked and the firewall is settled. The Nix image's profile mounts
+# the directory as a tmpfs, so a restart cannot show the last start's signal.
+ready=/run/agent-devcontainer/ready
+mkdir -p "${ready%/*}"
 rm -f "$ready"
+home_ok=1
 
 # 1. Volume ownership. The named volumes mount root-owned on first create; make
 #    them writable by the remote user. The top-dir uid guard keeps the recursive
@@ -52,7 +55,8 @@ if [ -e "$generation/home-files" ] && [ ! -e "$home_marker" ]; then
     : >"$home_marker"
     log "home linked to the image's generation"
   else
-    log "warning: could not link the home generation; the next start retries"
+    log "FATAL: could not link the home generation; the next start retries"
+    home_ok=0
   fi
 fi
 for dir in /home/vscode/.claude /home/vscode/.codex /home/vscode/.config/gh /commandhistory; do
@@ -96,7 +100,9 @@ fi
 # this to `sleep infinity`, the keep-alive that overrideCommand=false suppressed.
 # Fall back to it explicitly too: `exec` with no args is a no-op, so an empty
 # command override would otherwise let PID 1 return and stop the container.
-: >"$ready"
-log "init complete; container ready"
+if [ "$home_ok" = 1 ]; then
+  : >"$ready"
+  log "init complete; container ready"
+fi
 [ "$#" -gt 0 ] || set -- sleep infinity
 exec "$@"

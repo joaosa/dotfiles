@@ -53,8 +53,8 @@ let
   # A profile is base.devcontainer.json with its own <profile>.devcontainer.json
   # merged over it; a profile's mounts are appended to the shared ones.
   waitReady =
-    "i=0; until [ -e /run/agent-devcontainer-ready ]; do "
-    + "i=$((i + 1)); [ \"$i\" -lt 300 ] || exit 1; sleep 0.2; done; ";
+    "i=0; until [ -e /run/agent-devcontainer/ready ]; do "
+    + "i=$((i + 1)); [ \"$i\" -lt 300 ] || exit 1; /bin/sleep 0.2; done; ";
 
   profileJSON =
     profile:
@@ -84,6 +84,8 @@ let
             remoteEnv = (merged.remoteEnv or { }) // {
               PATH = "/home/vscode/.nix-profile/bin:/home/vscode/.local/bin:/home/vscode/.cargo/bin:/home/vscode/.go/bin:\${containerEnv:PATH}";
             };
+            # Empty on every start, so only this start's entrypoint can signal.
+            runArgs = merged.runArgs ++ [ "--tmpfs=/run/agent-devcontainer:mode=0755" ];
             postCreateCommand = waitReady + merged.postCreateCommand;
             postStartCommand = waitReady + merged.postStartCommand;
           }

@@ -294,10 +294,11 @@ paying the update timeout.
 Fleet applies an outbound domain allowlist, and additionally admits GitHub's
 published web/api/git IP ranges so SSH pushes through the forwarded agent do
 not depend on a DNS snapshot of `github.com`. Both profiles' lists are defined
-once in [`nix/packages/devc.nix`](./nix/packages/devc.nix) — currently
+once in [`nix/container/profiles.nix`](./nix/container/profiles.nix) — currently
 identical, since fleet's Serena launch pulled PyPI into the shared base; audit
-is where ecosystems fleet has no use for would go — and are substituted into
-the staged configs by `make switch`. The root entrypoint arms the firewall
+is where ecosystems fleet has no use for would go. Audit's list is baked into
+its Nix image; fleet's reaches the Dockerfile build through the config that
+`make switch` stages. The root entrypoint arms the firewall
 before anything else runs, so the agent refresh is confined too. DNS goes
 through a local `dnsmasq` that forwards only allowlisted names (and their
 subdomains) and refuses the rest, so lookups such as `<secret>.attacker.tld`
