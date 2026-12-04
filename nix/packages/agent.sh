@@ -333,6 +333,12 @@ ensure_image() {
     builder_free || return 1
   fi
   if ((free_kb < AGENT_IMAGE_FREE_KB)); then
+    # Still short: the superseded image's own root goes too.
+    docker run --rm --log-driver none -v agent-nix:/nix "$AGENT_NIX_IMAGE" \
+      sh -c 'rm -f "/nix/var/nix/gcroots/agent-$1" && nix-store --gc' _ "$profile" </dev/null &>/dev/null || true
+    builder_free || return 1
+  fi
+  if ((free_kb < AGENT_IMAGE_FREE_KB)); then
     echo "the $VM VM has $((free_kb / 1048576)) GiB free and the $profile image build needs $((AGENT_IMAGE_FREE_KB / 1048576));" \
       "free space there, or apply a larger disk from its colima.yaml: colima stop --profile $VM, then launch again" >&2
     return 1
@@ -493,7 +499,8 @@ launch() {
   # A single-file bind keeps the file it was given: one replaced since, as
   # against edited in place, is a different file and needs a new container.
   template="$(<"$AGENT_DEVC/share/agent-devcontainer/$profile.fingerprint")" || return 1
-  local bound="$AGENT_DOTFILES" source root
+  local bound="$AGENT_DOTFILES" source root unreadable
+  local -a sources=()
   [[ "$profile" != audit ]] || bound="${config%/*}/dotfiles"
   root="$(realpath -- "$bound")" || return 1
   while read -r source; do
@@ -502,10 +509,18 @@ launch() {
     [[ -f "$bound$source" && -r "$bound$source" && "$(realpath -- "$bound$source")" == "$root/"* ]] \
       || { echo "not a readable file inside $bound, and the container binds it: $bound$source" >&2; return 1; }
     template+=":$(stat -L -c '%d.%i' -- "$bound$source")" || return 1
+    sources+=("$bound$source")
   done < <(jq -r '.mounts[]? | capture("source=\\$\\{localEnv:DOTFILES_PATH\\}(?<path>[^,]+),")? | .path' "$config")
   if [[ "${REBUILD:-0}" != 1 && -n "$id" && "$built" != "$template" ]]; then
     echo "Container templates changed since it was built; rebuilding (logins and history are kept, other container changes are not)." >&2
     REBUILD=1
+  fi
+  if [[ "${REBUILD:-0}" == 1 && -n "$id" && ${#sources[@]} -gt 0 ]]; then
+    # The VM's view decides whether the replacement can be created at all.
+    # shellcheck disable=SC2016
+    unreadable="$(colima ssh --profile "$VM" -- sh -c \
+      'for p; do [ -f "$p" ] && [ -r "$p" ] || { echo "$p"; exit 6; }; done' _ "${sources[@]}" 2>/dev/null)" \
+      || { echo "the $VM VM cannot read a file the container binds${unreadable:+: $unreadable}; the existing container is kept" >&2; return 1; }
   fi
   [[ "${REBUILD:-0}" != 1 ]] || up_args+=(--remove-existing-container)
   timing "workspace setup"

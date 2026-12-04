@@ -54,6 +54,7 @@ case "$1" in
     fi
     # The stub runs probes locally, where every host path exists; the audit VM
     # sees none of the paths it must hide unless AUDIT_LEAK is set.
+    [[ "$1" == sh && -n "${VM_BIND_RC:-}" && "$3" == *"exit 6"* ]] && exit "$VM_BIND_RC"
     [[ "$1" == sh && "$profile" == audit && "$3" != '\''test ! -e "$1"'\'' && -z "${AUDIT_LEAK:-}" ]] && exec "${@:1:6}"
     [[ "$1" == sh && "$3" == '\''test ! -e "$1"'\'' ]] && exit "${VM_HIDES_RC:-0}"
     [[ "$1" == sh ]] && exec "${@//\/run\/host-services\/ssh-auth.sock/}"
@@ -308,6 +309,11 @@ not_called "--remove-existing-container"
 DOCKER_PS=c1 DOCKER_DEVC=/nix/store/old-devc expect 0 "templates changed" -- fleet acme
 called "--remove-existing-container"
 DOCKER_PS=c1 expect 0 "templates changed" -- fleet acme
+# A bound file the VM cannot read stops the launch with the container intact.
+DOCKER_PS=c1 VM_BIND_RC=6 expect 1 "cannot read a file the container binds" -- fleet acme
+not_called "devcontainer up"
+DOCKER_PS=c1 DOCKER_DEVC="$fleet_template" VM_BIND_RC=6 expect 1 "the existing container is kept" -- fleet --rebuild acme
+not_called "devcontainer up"
 
 # Agents left running after the shell exits.
 DOCKER_PS=c1 DOCKER_DEVC="$fleet_template" DOCKER_TOP="node /usr/local/bin/claude" expect 0 "agent stop acme" -- fleet acme
@@ -320,10 +326,6 @@ called "devcontainer up --workspace-folder $audited"
 called "/usr/local/bin/wait-ready.sh zsh | token=none dotfiles=$HOME/.cache/agent-devcontainer/audit/dotfiles org= "
 # Audit attaches to the container its own launch created, never by label.
 called "devcontainer exec --container-id cid123 "
-CWD="$audited" UP_NO_ID=1 expect 1 "devcontainer up did not report its container" -- audit
-not_called "devcontainer exec"
-CWD="$audited" CONTAINER_GONE=1 expect 1 "another launch replaced this workspace's container" -- audit
-not_called "devcontainer exec"
 not_called "security"
 not_called "ssh-add"
 # Its own VM: started without the SSH agent or the active context, and every
@@ -334,6 +336,10 @@ called "colima ssh --profile audit -- sh -c"
 called "docker info | $audit_host ctx="
 called "skip_update=0 $audit_host ctx="
 not_called "$default_host"
+CWD="$audited" UP_NO_ID=1 expect 1 "devcontainer up did not report its container" -- audit
+not_called "devcontainer exec"
+CWD="$audited" CONTAINER_GONE=1 expect 1 "another launch replaced this workspace's container" -- audit
+not_called "devcontainer exec"
 for file in config/git/gitconfig config/agents/CLAUDE.md; do
   [[ -s "$HOME/.cache/agent-devcontainer/audit/dotfiles/$file" ]] || fail "audit copy not staged: $file"
 done
