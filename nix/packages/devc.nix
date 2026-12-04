@@ -73,6 +73,16 @@ let
           ]
           // {
             image = images.${profile}.ref;
+            # The CLI can probe the user's environment before the root
+            # entrypoint has linked the home, so name the profile outright
+            # and hold setup until the entrypoint leaves its marker.
+            remoteEnv = (merged.remoteEnv or { }) // {
+              PATH = "/home/vscode/.nix-profile/bin:/home/vscode/.local/bin:/home/vscode/.cargo/bin:/home/vscode/.go/bin:\${containerEnv:PATH}";
+            };
+            postCreateCommand =
+              "i=0; until [ -e /var/lib/agent-devcontainer/home-linked ]; do "
+              + "i=$((i + 1)); [ \"$i\" -lt 150 ] || exit 1; sleep 0.2; done; "
+              + merged.postCreateCommand;
           }
         else
           lib.recursiveUpdate merged {
