@@ -511,14 +511,17 @@ launch() {
     # anyway, and the VM sees a link's target only inside the checkout.
     [[ -f "$bound$source" && -r "$bound$source" && "$(realpath -- "$bound$source")" == "$root/"* ]] \
       || { echo "not a readable file inside $bound, and the container binds it: $bound$source" >&2; return 1; }
-    template+=":$(stat -L -c '%d.%i' -- "$bound$source")" || return 1
+    # The inode alone: a volume's device number can change across remounts.
+    template+=":$(stat -L -c '%i' -- "$bound$source")" || return 1
     sources+=("$bound$source")
   done <<<"$binds"
+  # Every profile binds some; none means the config was read mid-write.
+  ((${#sources[@]} > 0)) || { echo "the staged container config lists no bound files: $config" >&2; return 1; }
   if [[ "${REBUILD:-0}" != 1 && -n "$id" && "$built" != "$template" ]]; then
     echo "Container templates changed since it was built; rebuilding (logins and history are kept, other container changes are not)." >&2
     REBUILD=1
   fi
-  if [[ "${REBUILD:-0}" == 1 && -n "$id" && ${#sources[@]} -gt 0 ]]; then
+  if [[ "${REBUILD:-0}" == 1 && -n "$id" ]]; then
     # The VM's view decides whether the replacement can be created at all.
     # shellcheck disable=SC2016
     unreadable="$(colima ssh --profile "$VM" -- sh -c \
