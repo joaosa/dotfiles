@@ -5,6 +5,7 @@ set -euo pipefail
 
 agent="$1"
 post_start="$2"
+dotfiles="$3"
 devc="$(sed -n 's/^AGENT_DEVC=//p' "$(realpath "$agent")")"
 work="$(mktemp -d)"
 export HOME="$work/home" USER=tester
@@ -219,7 +220,7 @@ exec_ends_with /usr/local/bin/wait-ready.sh claude --help
 expect 0 "" -- fleet acme
 called "devcontainer up --workspace-folder $org"
 called "--id-label agent.devcontainer.profile=fleet | token=token-for-svc-main"
-called "dotfiles=/dotfiles org=acme devc=$devc"
+called "dotfiles=$dotfiles org=acme devc=$devc"
 called "agent.devcontainer.profile=fleet zsh |"
 not_called "colima start"
 not_called "colima status"

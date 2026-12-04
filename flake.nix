@@ -167,10 +167,15 @@
           agent =
             let
               images = { inherit (container.pins) audit; };
+              # The files a fleet container binds from the checkout.
+              dotfiles = pkgs.runCommand "agent-test-dotfiles" { } ''
+                mkdir -p $out/config/agents $out/config/git
+                touch $out/config/agents/CLAUDE.md $out/config/git/{gitconfig,allowed_signers,id_ed25519.pub}
+              '';
               agent = pkgs.callPackage ./nix/packages/agent.nix {
                 inherit images;
                 devc = pkgs.callPackage ./nix/packages/devc.nix { inherit images; };
-                dotfilesPath = "/dotfiles";
+                dotfilesPath = "${dotfiles}";
                 profiles = {
                   main = "svc-main";
                   alt = "svc-alt";
@@ -191,7 +196,7 @@
               ''
                 shellcheck ${./nix/packages/agent-test.sh} ${./config/agent-devcontainer/post-start.sh}
                 zsh -n ${agent}/share/zsh/site-functions/_agent
-                bash ${./nix/packages/agent-test.sh} ${lib.getExe agent} ${./config/agent-devcontainer/post-start.sh}
+                bash ${./nix/packages/agent-test.sh} ${lib.getExe agent} ${./config/agent-devcontainer/post-start.sh} ${dotfiles}
                 touch $out
               '';
         }

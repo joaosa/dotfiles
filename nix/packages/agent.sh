@@ -236,7 +236,7 @@ stage() {
   printf '%s\n' "$dir/devcontainer.json"
 }
 
-AGENT_IMAGE_PROBE="" AGENT_IMAGE_BUILD=""
+AGENT_IMAGE_PROBE=""
 release_image_probe() {
   [[ -z "$AGENT_IMAGE_PROBE" ]] || docker rm "$AGENT_IMAGE_PROBE" &>/dev/null || true
   AGENT_IMAGE_PROBE=""
@@ -281,22 +281,18 @@ ensure_image() {
   # Superseded tags hold gigabytes. Every launch retries, since Docker keeps
   # one that still backs a container until that container is replaced.
   prune_images() {
-    local old stamp now label building=0
+    local old stamp now label
     now="$(date +%s)"
-    # Probes and build markers an interrupted launch left behind go; a live
-    # launch's are younger, and while another one is building or loading
-    # its image no tag is removed, since nothing holds that image yet.
+    # Probes an interrupted launch left behind go; a live launch's are
+    # younger. The launch lock keeps any other build of this profile's
+    # image out, so no tag is removed from under one. The second label is
+    # a marker earlier launchers left.
     for label in agent.image-probe agent.image-build; do
       while read -r old stamp; do
         [[ "$stamp" =~ ^[0-9]+$ ]] || continue
-        if ((now - stamp > 3600)); then
-          docker rm "$old" &>/dev/null || true
-        elif [[ "$label" == agent.image-build && "$old" != "$AGENT_IMAGE_BUILD" ]]; then
-          building=1
-        fi
+        ((now - stamp <= 3600)) || docker rm "$old" &>/dev/null || true
       done < <(docker ps -a --no-trunc --filter "label=$label" --format "{{.ID}} {{.Label \"$label\"}}" 2>/dev/null)
     done
-    ((building == 0)) || return 0
     while read -r old; do
       [[ "$old" == "$ref" ]] || docker image rm "$old" &>/dev/null || true
     done < <(docker image ls --format '{{.Repository}}:{{.Tag}}' "${ref%%:*}" 2>/dev/null)
@@ -333,7 +329,6 @@ ensure_image() {
   fi
   drv="${AGENT_IMAGE_DRV[$profile]}"
   cache="$(mktemp -d)" || return 1
-  AGENT_IMAGE_BUILD="$(docker create --label "agent.image-build=$(date +%s)" "$AGENT_NIX_IMAGE" true 2>/dev/null)" || AGENT_IMAGE_BUILD=""
   echo "Building the $profile image in the $VM VM; the first build downloads its packages." >&2
   # The derivation and its build inputs travel as a binary cache: thousands
   # of small files, which a single export stream's argument list cannot carry.
@@ -362,8 +357,6 @@ ensure_image() {
     echo "could not build the $profile image in the $VM VM" >&2
   fi
   # The probe holds the image from here on.
-  [[ -z "$AGENT_IMAGE_BUILD" ]] || docker rm "$AGENT_IMAGE_BUILD" &>/dev/null || true
-  AGENT_IMAGE_BUILD=""
   ((rc == 0)) || return 1
   prune_images
   timing "image build"
@@ -492,7 +485,9 @@ launch() {
   local bound="$AGENT_DOTFILES" source
   [[ "$profile" != audit ]] || bound="${config%/*}/dotfiles"
   while read -r source; do
-    template+=":$(stat -L -c '%d.%i' -- "$bound$source" 2>/dev/null || echo -)"
+    # Checked before anything is removed: Docker would refuse the bind anyway.
+    [[ -e "$bound$source" ]] || { echo "missing file the container binds: $bound$source" >&2; return 1; }
+    template+=":$(stat -L -c '%d.%i' -- "$bound$source")" || return 1
   done < <(jq -r '.mounts[]? | capture("source=\\$\\{localEnv:DOTFILES_PATH\\}(?<path>[^,]+),")? | .path' "$config")
   if [[ "${REBUILD:-0}" != 1 && -n "$id" && "$built" != "$template" ]]; then
     echo "Container templates changed since it was built; rebuilding (logins and history are kept, other container changes are not)." >&2
@@ -644,6 +639,8 @@ cmd_audit() {
     shift
   fi
 
+  # Before a URL is cloned, so a missing tool costs no download.
+  require_commands devcontainer colima docker ${AGENT_IMAGE_REF[audit]:+nix}
   if [[ "$target" == *://* || "$target" == *@*:* ]]; then
     dir="$("$AGENT_DEVC/libexec/devc-audit-slug" --prepare "$HOME/sandbox/audit" "$target")"
   else
@@ -659,7 +656,6 @@ cmd_audit() {
   fi
 
   # The VM mounts the staged templates, so they must exist before it starts.
-  require_commands devcontainer colima docker ${AGENT_IMAGE_REF[audit]:+nix}
   # Locked from here: this staging is what launch later reads back.
   [[ -z "${AGENT_IMAGE_REF[audit]:-}" ]] || launch_lock audit || exit 1
   stage audit >/dev/null || exit 1
