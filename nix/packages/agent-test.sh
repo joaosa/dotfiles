@@ -232,7 +232,7 @@ for profile in fleet audit; do
     and ((.mounts | index("source=/run/host-services/ssh-auth.sock,target=/run/host-services/ssh-auth.sock,type=bind")) != null) == ($p == "fleet")
     and (.containerEnv.CLAUDE_BYPASS_PERMISSIONS == "1") == ($p == "fleet")
     and (.containerEnv.SSH_AUTH_SOCK == "/run/host-services/ssh-auth.sock") == ($p == "fleet")
-    and has("remoteEnv") == ($p == "fleet")
+    and ((.remoteEnv // {} | del(.PATH) | length) > 0) == ($p == "fleet")
     and (.remoteEnv.CLAUDE_CODE_OAUTH_TOKEN == "${localEnv:CLAUDE_CODE_OAUTH_TOKEN:}") == ($p == "fleet")
     and (.remoteEnv.CODEX_API_KEY == "${localEnv:CODEX_API_KEY:}") == ($p == "fleet")
   ' "$HOME/.cache/agent-devcontainer/$profile/devcontainer.json" >/dev/null ||
