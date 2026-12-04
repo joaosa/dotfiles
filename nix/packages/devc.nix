@@ -126,6 +126,11 @@ stdenvNoCC.mkDerivation {
     ${lib.concatStrings (
       lib.mapAttrsToList (profile: settings: ''
         ${python3}/bin/python3 -m json.tool ${profileJSON profile settings} "$templates/${profile}.devcontainer.json"
+        # What a container of this profile was created from: its config, and
+        # the build context too unless a pinned image stands in for it.
+        (cd "$templates" && cat ${profile}.devcontainer.json ${
+          lib.optionalString (!(images ? ${profile})) (lib.escapeShellArgs templateFiles)
+        } | sha256sum | cut -d' ' -f1) > "$templates/${profile}.fingerprint"
       '') profiles
     )}
 

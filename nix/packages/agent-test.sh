@@ -6,6 +6,7 @@ set -euo pipefail
 agent="$1"
 post_start="$2"
 devc="$(sed -n 's/^AGENT_DEVC=//p' "$(realpath "$agent")")"
+fleet_template="$(<"$devc/share/agent-devcontainer/fleet.fingerprint")"
 work="$(mktemp -d)"
 export HOME="$work/home" USER=tester
 log="$work/calls.log"
@@ -296,15 +297,15 @@ called "skip_update=0"
 EXEC_RC=7 expect 7 "" -- fleet acme
 
 # Stale detection: rebuild when the container's template label differs.
-DOCKER_PS=c1 DOCKER_DEVC="$devc" CWD="$org" expect 0 "" -- fleet -p alt
+DOCKER_PS=c1 DOCKER_DEVC="$fleet_template" CWD="$org" expect 0 "" -- fleet -p alt
 not_called "--remove-existing-container"
 DOCKER_PS=c1 DOCKER_DEVC=/nix/store/old-devc expect 0 "templates changed" -- fleet acme
 called "--remove-existing-container"
 DOCKER_PS=c1 expect 0 "templates changed" -- fleet acme
 
 # Agents left running after the shell exits.
-DOCKER_PS=c1 DOCKER_DEVC="$devc" DOCKER_TOP="node /usr/local/bin/claude" expect 0 "agent stop acme" -- fleet acme
-DOCKER_PS=c1 DOCKER_DEVC="$devc" DOCKER_TOP="zsh" expect 0 "" -- fleet acme
+DOCKER_PS=c1 DOCKER_DEVC="$fleet_template" DOCKER_TOP="node /usr/local/bin/claude" expect 0 "agent stop acme" -- fleet acme
+DOCKER_PS=c1 DOCKER_DEVC="$fleet_template" DOCKER_TOP="zsh" expect 0 "" -- fleet acme
 [[ "$out" != *"agent stop"* ]] || fail "warned about agents with none running"
 
 # Audit: no credentials or agent forwarding; defaults to the current directory.

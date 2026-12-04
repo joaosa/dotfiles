@@ -234,11 +234,13 @@ stage() {
   printf '%s\n' "$dir/devcontainer.json"
 }
 
-AGENT_IMAGE_PROBE=""
+AGENT_IMAGE_PROBE="" AGENT_IMAGE_BUILD=""
 release_image_probe() {
   [[ -z "$AGENT_IMAGE_PROBE" ]] || docker rm "$AGENT_IMAGE_PROBE" &>/dev/null || true
   AGENT_IMAGE_PROBE=""
 }
+# Also on any early exit between verifying the image and starting the container.
+trap release_image_probe EXIT
 
 # ensure_image <profile>: for a profile pinned to a Nix-built image, make sure
 # the selected VM has it. The Mac only evaluated the image; a Nix container in
@@ -249,14 +251,22 @@ ensure_image() {
   # Superseded tags hold gigabytes. Every launch retries, since Docker keeps
   # one that still backs a container until that container is replaced.
   prune_images() {
-    local old stamp now
+    local old stamp now label building=0
     now="$(date +%s)"
-    # Probes an interrupted launch left behind; a live launch's is younger.
-    while read -r old stamp; do
-      if [[ "$stamp" =~ ^[0-9]+$ ]] && ((now - stamp > 3600)); then
-        docker rm "$old" &>/dev/null || true
-      fi
-    done < <(docker ps -a --filter label=agent.image-probe --format '{{.ID}} {{.Label "agent.image-probe"}}' 2>/dev/null)
+    # Probes and build markers an interrupted launch left behind go; a live
+    # launch's are younger, and while another one is building or loading
+    # its image no tag is removed, since nothing holds that image yet.
+    for label in agent.image-probe agent.image-build; do
+      while read -r old stamp; do
+        [[ "$stamp" =~ ^[0-9]+$ ]] || continue
+        if ((now - stamp > 3600)); then
+          docker rm "$old" &>/dev/null || true
+        elif [[ "$label" == agent.image-build && "$old" != "$AGENT_IMAGE_BUILD" ]]; then
+          building=1
+        fi
+      done < <(docker ps -a --no-trunc --filter "label=$label" --format "{{.ID}} {{.Label \"$label\"}}" 2>/dev/null)
+    done
+    ((building == 0)) || return 0
     while read -r old; do
       [[ "$old" == "$ref" ]] || docker image rm "$old" &>/dev/null || true
     done < <(docker image ls --format '{{.Repository}}:{{.Tag}}' "${ref%%:*}" 2>/dev/null)
@@ -292,6 +302,7 @@ ensure_image() {
     return 1
   fi
   drv="${AGENT_IMAGE_DRV[$profile]}"
+  AGENT_IMAGE_BUILD="$(docker create --label "agent.image-build=$(date +%s)" "$AGENT_NIX_IMAGE" true 2>/dev/null)" || AGENT_IMAGE_BUILD=""
   echo "Building the $profile image in the $VM VM; the first build downloads its packages." >&2
   # The derivation and its build inputs travel as a binary cache: thousands
   # of small files, which a single export stream's argument list cannot carry.
@@ -310,10 +321,20 @@ ensure_image() {
       | docker load >&2 || rc=$?
   fi
   rm -rf "$cache"
-  ((rc == 0)) || { echo "could not build the $profile image in the $VM VM" >&2; return 1; }
-  docker image inspect "$ref" &>/dev/null \
-    || { echo "the $profile image build did not produce $ref" >&2; return 1; }
-  usable || return 1
+  if ((rc == 0)); then
+    if ! docker image inspect "$ref" &>/dev/null; then
+      echo "the $profile image build did not produce $ref" >&2
+      rc=1
+    else
+      usable || rc=1
+    fi
+  else
+    echo "could not build the $profile image in the $VM VM" >&2
+  fi
+  # The probe holds the image from here on.
+  [[ -z "$AGENT_IMAGE_BUILD" ]] || docker rm "$AGENT_IMAGE_BUILD" &>/dev/null || true
+  AGENT_IMAGE_BUILD=""
+  ((rc == 0)) || return 1
   prune_images
   timing "image build"
 }
@@ -388,7 +409,7 @@ launch() {
       cmd=(sh -c 'cd -- "$1" && shift && exec "$@"' agent-shell "/workspace/${cwd#"$root/"}" "${cmd[@]}")
     fi
   fi
-  local config identity listing id="" built="" rc=0
+  local config identity listing template id="" built="" rc=0
   local -a identity_args up_args=() hidden=()
 
   # A VM someone started without the managed audit config may share these.
@@ -425,7 +446,9 @@ launch() {
     --format '{{.ID}} {{.Label "agent.devcontainer.devc"}}') \
     || { echo "could not list containers; run agent doctor" >&2; return 1; }
   read -r id built <<<"$listing" || true
-  if [[ "${REBUILD:-0}" != 1 && -n "$id" && "$built" != "$AGENT_DEVC" ]]; then
+  # Per profile, so a new audit image does not rebuild fleet's containers.
+  template="$(<"$AGENT_DEVC/share/agent-devcontainer/$profile.fingerprint")" || return 1
+  if [[ "${REBUILD:-0}" != 1 && -n "$id" && "$built" != "$template" ]]; then
     echo "Container templates changed since it was built; rebuilding (logins and history are kept, other container changes are not)." >&2
     REBUILD=1
   fi
@@ -433,7 +456,7 @@ launch() {
   timing "workspace setup"
 
   (
-    export DOTFILES_PATH="$AGENT_DOTFILES" AGENT_DEVC
+    export DOTFILES_PATH="$AGENT_DOTFILES" AGENT_DEVC AGENT_TEMPLATE="$template"
     AGENT_ORG="$(org_of "$dir")"
     export AGENT_ORG
     if [[ "$profile" == audit ]]; then
