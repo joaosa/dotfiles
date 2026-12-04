@@ -52,11 +52,8 @@ let
 
   # A profile is base.devcontainer.json with its own <profile>.devcontainer.json
   # merged over it; a profile's mounts are appended to the shared ones.
-  waitReady =
-    "i=0; until [ -e /run/agent-devcontainer/ready ]; do "
-    + "i=$((i + 1)); [ \"$i\" -lt 900 ] "
-    + "|| { echo 'the container entrypoint did not signal readiness; see its docker logs' >&2; exit 1; }; "
-    + "/bin/sleep 0.2; done; ";
+  # Baked into the pinned image; see config/agent-devcontainer/wait-ready.sh.
+  waitReady = "/usr/local/bin/wait-ready.sh true && ";
 
   profileJSON =
     profile:

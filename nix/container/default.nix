@@ -36,6 +36,7 @@ let
         "init-firewall.sh"
         "post-start.sh"
         "post_install.py"
+        "wait-ready.sh"
       ];
   };
 
@@ -112,7 +113,7 @@ let
         # The Dev Container CLI reads this to identify the distribution.
         printf '%s\n' 'ID=nix' 'NAME="Nix agent image"' > etc/os-release
 
-        for script in entrypoint.sh apply-firewall.sh init-firewall.sh; do
+        for script in entrypoint.sh apply-firewall.sh init-firewall.sh wait-ready.sh; do
           install -m 0555 ${scripts}/$script usr/local/bin/$script
         done
         install -m 0444 ${scripts}/firewall-lockdown.sh usr/local/lib/firewall-lockdown.sh

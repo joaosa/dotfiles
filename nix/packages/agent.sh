@@ -466,7 +466,7 @@ launch() {
   # its own copy, whatever a later launch stages at the shared path.
   exec_config="$config"
   if [[ -n "$AGENT_LAUNCH_LOCK" ]]; then
-    AGENT_EXEC_DIR="$(mktemp -d)" || return 1
+    AGENT_EXEC_DIR="$(mktemp -d)" && AGENT_EXEC_DIR="$(realpath -- "$AGENT_EXEC_DIR")" || return 1
     cp -- "$config" "$AGENT_EXEC_DIR/devcontainer.json" || return 1
     exec_config="$AGENT_EXEC_DIR/devcontainer.json"
   fi
@@ -530,8 +530,9 @@ launch() {
     if [[ -n "$container" ]]; then
       [[ "$(docker inspect -f '{{.State.Running}}' "$container" 2>/dev/null)" == true ]] \
         || { echo "another launch replaced this workspace's container before it could be attached; run the command again" >&2; exit 1; }
+      # Through the image's gate, in case the container was restarted since.
       devcontainer exec --container-id "$container" --workspace-folder "$dir" \
-        --config "$exec_config" "${cmd[@]}"
+        --config "$exec_config" /usr/local/bin/wait-ready.sh "${cmd[@]}"
     else
       devcontainer exec --workspace-folder "$dir" --config "$exec_config" \
         "${identity_args[@]}" "${cmd[@]}"
