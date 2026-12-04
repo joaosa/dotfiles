@@ -54,7 +54,9 @@ let
   # merged over it; a profile's mounts are appended to the shared ones.
   waitReady =
     "i=0; until [ -e /run/agent-devcontainer/ready ]; do "
-    + "i=$((i + 1)); [ \"$i\" -lt 300 ] || exit 1; /bin/sleep 0.2; done; ";
+    + "i=$((i + 1)); [ \"$i\" -lt 900 ] "
+    + "|| { echo 'the container entrypoint did not signal readiness; see its docker logs' >&2; exit 1; }; "
+    + "/bin/sleep 0.2; done; ";
 
   profileJSON =
     profile:

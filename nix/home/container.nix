@@ -39,7 +39,9 @@ in
       pkgs.gzip
       pkgs.less
       pkgs.openssh
+      pkgs.pre-commit
       # What native crates build against, found through pkg-config.
+      pkgs.ast-grep
       pkgs.cmake
       pkgs.gnumake
       pkgs.libde265

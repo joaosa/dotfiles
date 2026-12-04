@@ -167,7 +167,7 @@ rm -rf "$resolve_dir"
 if [ "$include_github_meta_ranges" = 1 ]; then
   # One `ipset restore`: a fork per CIDR adds seconds for hundreds of ranges.
   ipset_batch="$(mktemp)"
-  github_meta="$(curl -fsSL --connect-timeout 10 https://api.github.com/meta)"
+  github_meta="$(curl -fsSL --connect-timeout 10 --max-time 30 https://api.github.com/meta)"
   echo "$github_meta" | jq -e '.web and .api and .git' >/dev/null
   while IFS= read -r cidr; do
     [ -z "$cidr" ] && continue
@@ -209,7 +209,7 @@ fi
 probe_dir="$(mktemp -d)"
 # A probe records "reachable" only on a successful connect; the file is absent
 # for a blocked host, so a probe crashing reads as blocked, never as reachable.
-probe() { curl --connect-timeout 5 "$@" >/dev/null 2>&1 && echo reachable; }
+probe() { curl --connect-timeout 5 --max-time 10 "$@" >/dev/null 2>&1 && echo reachable; }
 
 # Negative checks are the security-critical assertions: a non-allowlisted host
 # and any IPv6 egress must be blocked. Literal IPs: DNS would fail them anyway.

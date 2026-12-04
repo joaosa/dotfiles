@@ -266,7 +266,7 @@ ensure_image() {
   # The probe stays until this launch has its own container, so no launch
   # pinned to another image can prune this one in between.
   usable() {
-    [[ -z "$(docker ps -aq --filter "ancestor=$ref" 2>/dev/null)" ]] || return 0
+    [[ -z "$(docker ps -aq --filter "ancestor=$ref" --filter label=agent.devcontainer.devc 2>/dev/null)" ]] || return 0
     AGENT_IMAGE_PROBE="$(docker create --label "agent.image-probe=$(date +%s)" "$ref")" && return 0
     AGENT_IMAGE_PROBE=""
     echo "the $profile image $ref cannot start a container in the $VM VM (Docker's error is above);" \
@@ -283,9 +283,9 @@ ensure_image() {
   # one still in use; a VM created with a smaller disk needs a restart first.
   local free_kb
   free_kb="$(docker run --rm --log-driver none -v agent-nix:/nix "$AGENT_NIX_IMAGE" \
-    df -Pk /nix </dev/null 2>/dev/null | awk 'NR == 2 { print $4 }')"
+    df -Pk /nix </dev/null | awk 'NR == 2 { print $4 }')"
   [[ "$free_kb" =~ ^[0-9]+$ ]] \
-    || { echo "could not read the $VM VM's free disk; it may be too full to start a container" >&2; return 1; }
+    || { echo "could not read the $VM VM's free disk through its builder container (Docker's error, if any, is above)" >&2; return 1; }
   if ((free_kb < AGENT_IMAGE_FREE_KB)); then
     echo "the $VM VM has $((free_kb / 1048576)) GiB free and the $profile image build needs $((AGENT_IMAGE_FREE_KB / 1048576));" \
       "free space there, or apply a larger disk from its colima.yaml: colima stop --profile $VM, then launch again" >&2
