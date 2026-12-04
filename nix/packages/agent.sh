@@ -311,8 +311,9 @@ ensure_image() {
     return 1
   }
   if docker image inspect "$ref" &>/dev/null; then
-    usable || return 1
+    # Pruned first: the probe may need the room a superseded image holds.
     prune_images
+    usable || return 1
     return 0
   fi
   prune_images
