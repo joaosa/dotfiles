@@ -112,7 +112,7 @@
           hostname = "container";
           system = "aarch64-linux";
         };
-        modules = [ ./nix/home ];
+        modules = [ ./nix/home/container.nix ];
       };
 
       checks = forAllSystems (

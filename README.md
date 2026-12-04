@@ -48,6 +48,9 @@ Add or remove a package by editing the list in
 `make switch`. Packages are direct references (`pkgs.ripgrep`), so one
 dropped or renamed in nixpkgs is a `nix flake check` error rather than a tool
 that silently disappears.
+That list is shared with the Linux agent containers; tools that only make
+sense on the host (Colima, Docker, Tailscale) go in
+[`nix/packages-workstation.nix`](./nix/packages-workstation.nix).
 
 Each machine is one `hosts` entry in [`flake.nix`](./flake.nix); host-specific
 overrides go in `nix/hosts/<name>.nix`. User files, services, fonts, and
@@ -250,7 +253,7 @@ skill files, uninstall plugins, or disable the specialized coding/security skill
 Restart Codex after applying the exclusions.
 
 Claude hides the same six synced skills through `skillOverrides` in the shared
-settings in [`nix/home/common.nix`](./nix/home/common.nix), merged into each
+settings in [`nix/home/workstation.nix`](./nix/home/workstation.nix), merged into each
 profile on activation. Plugin skills have no Claude counterpart to exclude.
 
 The shared guidance also has agents run every change through roborev: submit,
@@ -366,7 +369,8 @@ cannot be invoked.
 .
 ├── flake.nix              # Nix flake entry point (hosts attrset + mkHost)
 ├── nix/
-│   ├── packages.nix       # nixpkgs package inventory (the installed list)
+│   ├── packages.nix       # Package inventory shared with the agent containers
+│   ├── packages-workstation.nix  # Host-only packages
 │   ├── packages/          # Local package definitions missing from nixpkgs
 │   ├── hosts/
 │   │   └── Mac.nix        # Per-host overrides (one file per machine)
@@ -376,7 +380,9 @@ cannot be invoked.
 │   │   └── tailscale.nix  # Tailscale launchd daemon
 │   └── home/
 │       ├── default.nix    # Home Manager composer (platform-aware homeDir)
-│       ├── common.nix     # Cross-platform files, shell, packages, services
+│       ├── common.nix     # Files, shell and packages shared with the agent containers
+│       ├── workstation.nix  # Host-only: agent launcher, Claude profiles, services
+│       ├── container.nix  # Home config for the Linux agent containers
 │       ├── darwin.nix     # macOS-only files and packages (guarded)
 │       └── qwen3-asr.nix  # Fixed-output ASR model fetches
 ├── Makefile               # Task runner

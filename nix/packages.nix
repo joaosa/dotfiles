@@ -2,7 +2,8 @@
   pkgs,
 }:
 
-# The installed inventory. These are direct references, so a package renamed
+# The inventory shared by the Mac and the Linux agent containers; host-only
+# tools are in packages-workstation.nix. These are direct references, so a package renamed
 # or dropped in nixpkgs is a hard eval error (surfaced by `nix flake check`)
 # rather than a tool that silently disappears from the environment. Packages
 # whose nixpkgs attribute name varies by version are pinned to the preferred
@@ -41,7 +42,6 @@ in
   pkgs.chafa
   # claude-code and codex are installed via npm for faster upstream cadence;
   # add them here (pkgs.claude-code, pkgs.codex) to install them via Nix instead.
-  pkgs.colima
   pkgs.coreutils
   # g-prefixed coreutils (gls, gdate, ...) for scripts that expect the
   # Homebrew-style names; the unprefixed GNU tools above already come first
@@ -56,11 +56,6 @@ in
   pkgs.delve
   # Runtime for Slack-hosted apps, driven by the `slack` CLI below.
   pkgs.deno
-  # devcontainer CLI, driven by the pinned `devc` wrapper below.
-  (pkgs.devcontainer.override { inherit nodejs; })
-  pkgs.dive
-  pkgs.docker
-  pkgs.docker-buildx
   pkgs.dust
   pkgs.fd
   pkgs.findutils
@@ -88,17 +83,13 @@ in
   })
   pkgs.govulncheck
   pkgs.gore
-  # Reads a Nintendo Switch's album over USB for `media assets import`.
-  pkgs.gphoto2
   pkgs.htop
   pkgs.hyperfine
   pkgs.imagemagick
   pkgs.inetutils
-  pkgs.infisical
   pkgs.jless
   pkgs.jq
   pkgs.just
-  pkgs.k3d
   pkgs.k9s
   pkgs.kubectl
   pkgs.kubectx
@@ -107,7 +98,6 @@ in
   pkgs.libheif
   pkgs.lua
   pkgs.miller
-  pkgs.mkcert
   pkgs.mtr
   pkgs.neovim
   # Nix LSP and formatter, used by the neovim config (mason only manages
@@ -139,7 +129,6 @@ in
   pkgs.sops
   pkgs.sox
   pkgs.starship
-  pkgs.tailscale
   pkgs.tmux
   pkgs.tree
   pkgs.tree-sitter
@@ -149,7 +138,6 @@ in
   pkgs.watch
   pkgs.wasm-pack
   pkgs.yq-go
-  pkgs.yubikey-manager
   pkgs.zoxide
   pkgs.zsh
 
@@ -158,10 +146,7 @@ in
 
   # Local derivations for tools missing from nixpkgs at the version we want.
   (pkgs.callPackage ./packages/context7-mcp.nix { inherit nodejs; })
-  (pkgs.callPackage ./packages/devc.nix { })
-  (pkgs.callPackage ./packages/obsidian-headless { inherit nodejs; })
   (pkgs.callPackage ./packages/qpdf.nix { })
-  (pkgs.callPackage ./packages/qwen-asr-cli.nix { })
   (pkgs.callPackage ./packages/serena.nix { })
 
   (pkgs.google-cloud-sdk.withExtraComponents [
@@ -181,8 +166,4 @@ in
       ln -s "$tool" "$out/bin/g$(basename "$tool")"
     done
   '')
-]
-# Slack publishes no arm64 Linux build of its CLI.
-++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isDarwin [
-  (pkgs.callPackage ./packages/slack-cli.nix { })
 ]

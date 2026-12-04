@@ -33,7 +33,7 @@ Claude and Codex share guidance and skills from `~/.claude-shared`; Home Manager
 links them into each client and devcontainers mount them read-only. Changes to
 that tree affect both clients and require access outside this repository.
 
-Shared Claude settings originate in `nix/home/common.nix` and are merged into
+Shared Claude settings originate in `nix/home/workstation.nix` and are merged into
 each profile on activation. Keep that source consistent with any authorized
 live-settings edit. Synced skill bundles are externally managed; prefer client
 skill exclusions to deleting bundle contents that a sync may restore.

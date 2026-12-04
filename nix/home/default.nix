@@ -12,6 +12,7 @@ in
 {
   imports = [
     ./common.nix
+    ./workstation.nix
     ./darwin.nix
   ];
 

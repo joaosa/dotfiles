@@ -49,7 +49,7 @@ let
 in
 lib.mkIf pkgs.stdenv.hostPlatform.isDarwin {
   # Store/retrieve key passphrases in the macOS keychain when the agent
-  # loads keys (pairs with AddKeysToAgent in common.nix).
+  # loads keys (pairs with AddKeysToAgent in workstation.nix).
   programs.ssh.settings."*".UseKeychain = "yes";
 
   # AirPlay Receiver listens on *:5000/*:7000; off by default, `airplay on`
@@ -101,7 +101,7 @@ lib.mkIf pkgs.stdenv.hostPlatform.isDarwin {
     # launcher wrappers.
     file = {
       # Apple-Silicon-specific local model; the Ollama service itself remains
-      # cross-platform in common.nix.
+      # cross-platform in workstation.nix.
       ".config/opencode/opencode.json".source = link "config/opencode/opencode.json";
       # Karabiner-Elements rewrites karabiner.json at runtime, so the repo copy
       # tracks the app's last write (expect git churn). It is kept under version
