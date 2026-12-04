@@ -247,7 +247,7 @@ release_image_probe() {
 AGENT_LAUNCH_LOCK="" AGENT_EXEC_DIR=""
 launch_lock() {
   [[ -z "$AGENT_LAUNCH_LOCK" ]] || return 0
-  local lock="$HOME/.cache/agent-devcontainer/$1.lock"
+  local lock="$HOME/.cache/agent-devcontainer/$1.flock"
   owned_dirs "$HOME/.cache" "${lock%/*}" || return 1
   [[ ! -L "$lock" ]] || { echo "refusing symlinked lock file: $lock" >&2; return 1; }
   # The kernel holds the lock on this descriptor: taken atomically, and
@@ -492,7 +492,7 @@ launch() {
   local bound="$AGENT_DOTFILES" source
   [[ "$profile" != audit ]] || bound="${config%/*}/dotfiles"
   while read -r source; do
-    template+=":$(stat -c '%d.%i' -- "$bound$source" 2>/dev/null || echo -)"
+    template+=":$(stat -L -c '%d.%i' -- "$bound$source" 2>/dev/null || echo -)"
   done < <(jq -r '.mounts[]? | capture("source=\\$\\{localEnv:DOTFILES_PATH\\}(?<path>[^,]+),")? | .path' "$config")
   if [[ "${REBUILD:-0}" != 1 && -n "$id" && "$built" != "$template" ]]; then
     echo "Container templates changed since it was built; rebuilding (logins and history are kept, other container changes are not)." >&2
