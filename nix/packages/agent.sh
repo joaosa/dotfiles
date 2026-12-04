@@ -245,14 +245,18 @@ ensure_image() {
   prune_images() {
     local old
     while read -r old; do
+      [[ -z "$old" ]] || docker rm "$old" &>/dev/null || true
+    done < <(docker ps -aq --filter label=agent.image-probe=1 2>/dev/null)
+    while read -r old; do
       [[ "$old" == "$ref" ]] || docker image rm "$old" &>/dev/null || true
     done < <(docker image ls --format '{{.Repository}}:{{.Tag}}' "${ref%%:*}" 2>/dev/null)
   }
-  # A load that ran out of disk still tags the image and exits 0; creating a
-  # container from it is what proves every layer unpacked.
+  # A load that ran out of disk still tags the image and exits 0; a container
+  # created from it, here or by an earlier launch, proves every layer unpacked.
   usable() {
     local probe
-    probe="$(docker create "$ref" 2>/dev/null)" || return 1
+    [[ -z "$(docker ps -aq --filter "ancestor=$ref" 2>/dev/null)" ]] || return 0
+    probe="$(docker create --label agent.image-probe=1 "$ref")" || return 1
     docker rm "$probe" &>/dev/null || true
   }
   if docker image inspect "$ref" &>/dev/null; then
@@ -392,8 +396,10 @@ launch() {
   esac
   [[ "$profile" != audit ]] || audit_mounts_ok \
     || { echo "the audit VM's host mounts differ from its managed colima.yaml; stop it with: colima stop --profile audit" >&2; return 1; }
-  config="$(stage "$profile")" || return 1
+  # Image first: a build can take minutes, and the config staged after it is
+  # then this launch's own even if a newer generation staged one meanwhile.
   ensure_image "$profile" || return 1
+  config="$(stage "$profile")" || return 1
 
   # devcontainerId hashes the id-labels, so the account label isolates the volumes too.
   identity="$(identity_profile "$profile" "$claude_profile")"
