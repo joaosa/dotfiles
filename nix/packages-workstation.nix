@@ -1,5 +1,6 @@
 {
   pkgs,
+  devc,
 }:
 
 # Host-only tools: container and VM drivers, hardware and account clients.
@@ -21,7 +22,7 @@ in
   pkgs.mkcert
   pkgs.tailscale
   pkgs.yubikey-manager
-  (pkgs.callPackage ./packages/devc.nix { })
+  devc
   (pkgs.callPackage ./packages/obsidian-headless { inherit nodejs; })
   (pkgs.callPackage ./packages/qwen-asr-cli.nix { })
 ]

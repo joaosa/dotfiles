@@ -29,6 +29,21 @@ fi
 #    chowned, so judge success by the resulting ownership, not the exit code.
 remote_uid="$(id -u vscode)"
 remote_gid="$(id -g vscode)"
+
+# 0. Home. The Nix-built image ships no home directory: Docker creates the
+#    mount points root-owned, and the image's Home Manager generation still has
+#    to be linked in. Once per container; an image without a generation skips it.
+generation=/etc/agent-devcontainer/generation
+if [ -e "$generation/home-files" ] \
+  && [ "$(readlink /home/vscode/.nix-profile 2>/dev/null)" != "$(readlink -f "$generation/home-path")" ]; then
+  mkdir -p /home/vscode/.local/bin
+  cp -a --no-preserve=mode,ownership --remove-destination "$generation/home-files/." /home/vscode/ \
+    || log "warning: could not link the home generation"
+  ln -sfn "$(readlink -f "$generation/home-path")" /home/vscode/.nix-profile
+  # -xdev stays on the container's own filesystem, off the volumes and binds.
+  find /home/vscode -xdev -user 0 -exec chown -h "$remote_uid:$remote_gid" {} + 2>/dev/null || true
+  log "home linked to the image's generation"
+fi
 for dir in /home/vscode/.claude /home/vscode/.codex /home/vscode/.config/gh /commandhistory; do
   [ -e "$dir" ] && [ "$(stat -c '%u' "$dir")" != "$remote_uid" ] || continue
   chown -R "$remote_uid:$remote_gid" "$dir" 2>/dev/null || true

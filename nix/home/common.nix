@@ -4,14 +4,15 @@
   pkgs,
   username,
   homeDir,
-  dotfilesPath,
+  # Resolves a repo-relative config path: a live link into the checkout on the
+  # host, a store copy in the agent containers.
+  link,
   ...
 }:
 
 # Everything the Mac and the Linux agent containers share. Host-only parts
 # (the agent launcher, Claude profiles, services) live in workstation.nix.
 let
-  link = relativePath: config.lib.file.mkOutOfStoreSymlink "${dotfilesPath}/${relativePath}";
   kubectlAliases = pkgs.fetchurl {
     url = "https://raw.githubusercontent.com/ahmetb/kubectl-aliases/7549fa45bbde7499b927c74cae13bfb9169c9497/.kubectl_aliases";
     hash = "sha256-Kqb6kk2EZjoX55flZqiuNRLJQDfC2XMgO+F3tyCEnqk=";

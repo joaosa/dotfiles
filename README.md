@@ -175,6 +175,20 @@ container using Docker's layer cache. Named history and login volumes are
 preserved; changes made only to the old container filesystem are discarded.
 `--rebuild` forces this.
 
+The audit profile runs an image built by Nix from the same Home Manager
+config as this Mac ([`nix/container`](./nix/container)): the shared shell,
+editor and package list from `nix/home/common.nix` and `nix/packages.nix`,
+with Claude Code and Codex taken from nixpkgs so they are read-only inside
+the container. There is no base distribution, package manager or sudo in it.
+`make switch` only evaluates that image and pins its derivation and tag in
+`agent`. The first `agent audit` after a change ships the derivation to a
+Nix container inside the audit VM, which builds it there and loads it into
+that VM's Docker; a launch that finds the pinned tag builds nothing. The
+builder keeps its store in the `agent-nix` Docker volume, so later builds
+only fetch what changed. Old image tags stay until `docker image prune`, and
+`docker volume rm agent-nix` drops the builder's cache. Fleet still builds
+the Dockerfile.
+
 Wrappers stage the trusted Dockerfile and profile in
 `~/.cache/agent-devcontainer`, outside the checkout, then pass the config path
 explicitly to the Dev Container CLI. They never create or overwrite a
@@ -335,8 +349,7 @@ read-write, plus the staged templates and the skills directory read-only: no
 from an audit container therefore cannot plant Git hooks in trusted checkouts
 or sign with the host's keys. `agent audit` starts the VM on demand without
 making it the active Docker context, and `agent` addresses each VM by its
-socket instead of trusting that context. The first audit launch builds the
-image again, since the VMs do not share a layer cache. Audit containers
+socket instead of trusting that context. Audit containers
 created before this split stay on the default VM: stop and remove them there
 with `docker stop` and `docker rm`. Their named login volumes remain until you
 drop them with `docker volume rm`, and the audit VM starts with a fresh login. The separation covers
@@ -346,11 +359,11 @@ by the in-container firewall only. Stop the VM with
 
 The firewall is defense in depth, not a substitute for the container boundary
 or reviewing requested approvals. Extend the domain lists in
-[`nix/packages/devc.nix`](./nix/packages/devc.nix) when a project legitimately
-needs another package registry; `make switch` restages the configs and the
-next launch rebuilds one trailing image layer. The list reaches the image as a
-build arg rather than an environment variable so the root applier reads it
-from a root-owned file the agent cannot rewrite.
+[`nix/container/profiles.nix`](./nix/container/profiles.nix) when a project
+legitimately needs another package registry; `make switch` restages the
+configs and the next launch rebuilds the image. The list is baked into the
+image rather than passed as an environment variable, so the root applier
+reads it from a root-owned file the agent cannot rewrite.
 
 The package that stages these templates lives in
 [`nix/packages/devc.nix`](./nix/packages/devc.nix). The pinned `CODEX_VERSION`
@@ -372,6 +385,7 @@ cannot be invoked.
 │   ├── packages.nix       # Package inventory shared with the agent containers
 │   ├── packages-workstation.nix  # Host-only packages
 │   ├── packages/          # Local package definitions missing from nixpkgs
+│   ├── container/         # Nix-built agent image and per-profile allowlists
 │   ├── hosts/
 │   │   └── Mac.nix        # Per-host overrides (one file per machine)
 │   ├── darwin/

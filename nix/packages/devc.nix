@@ -4,6 +4,9 @@
   python3,
   callPackage,
   writeText,
+  # Profile name -> { ref, drv } for profiles that run a pinned Nix-built
+  # image in place of the Dockerfile build.
+  images ? { },
 }:
 
 # Repo-owned Claude Code + Codex devcontainer templates, adapted from Trail of
@@ -13,47 +16,7 @@
 # derivation only stages the audited templates and helpers into the store and
 # installs a guard as `devc`, making `make switch` the only install/update path.
 let
-  # Egress allowlists, set on the generated profile JSONs so the shared
-  # base cannot drift between profiles. Once github.com is admitted the
-  # firewall cannot stop credentialed exfiltration (an attacker-supplied PAT
-  # pushes anywhere), so its guarantee is "no direct-to-attacker traffic";
-  # every entry is then a utility-vs-surface call. Fleet carries the agents,
-  # GitHub plus its read-only release CDNs, and the ecosystems actually in
-  # use. No sentry.io anywhere: Sentry ingestion is attacker-readable storage
-  # (any account can receive POSTed events) and the agents' crash telemetry
-  # fails silently without it. No ghcr.io: there is no docker daemon inside
-  # the container, so OCI pulls are niche — re-add on first real need.
-  fleetDomains = [
-    "api.openai.com"
-    "auth.openai.com"
-    "chatgpt.com"
-    "api.anthropic.com"
-    "claude.ai"
-    "downloads.claude.ai"
-    "github.com"
-    "api.github.com"
-    "codeload.github.com"
-    "raw.githubusercontent.com"
-    "objects.githubusercontent.com"
-    "release-assets.githubusercontent.com"
-    "registry.npmjs.org"
-    "crates.io"
-    "index.crates.io"
-    "static.crates.io"
-    "static.rust-lang.org"
-    "proxy.golang.org"
-    "sum.golang.org"
-    # Serena (MCP) resolves its Python deps through uv at launch.
-    "pypi.org"
-    "files.pythonhosted.org"
-    # Scryfall MTG API; bulk data and card images live on scryfall.io.
-    "api.scryfall.com"
-    "data.scryfall.io"
-    "cards.scryfall.io"
-  ];
-  # Currently identical to fleet; a distinct name so the profiles can diverge
-  # again without touching the substitutions below.
-  auditDomains = fleetDomains;
+  profileSettings = import ../container/profiles.nix;
 
   # The image runs the same Node and Go as the host.
   nodejs = callPackage ./nodejs-bin.nix { };
@@ -90,24 +53,37 @@ let
   # A profile is base.devcontainer.json with its own <profile>.devcontainer.json
   # merged over it; a profile's mounts are appended to the shared ones.
   profileJSON =
-    profile: domains:
+    profile:
+    { domains, githubMeta }:
     let
       base = lib.importJSON (templateDir + "/base.devcontainer.json");
       overrides = lib.importJSON (templateDir + "/${profile}.devcontainer.json");
+      merged = lib.recursiveUpdate base overrides // {
+        mounts =
+          map (lib.replaceStrings [ "@PROFILE@" ] [ profile ]) base.mounts ++ (overrides.mounts or [ ]);
+      };
     in
     writeText "${profile}.devcontainer.json" (
       builtins.toJSON (
-        lib.recursiveUpdate (lib.recursiveUpdate base overrides) {
-          build.args.AGENT_ALLOWED_DOMAINS = lib.concatStringsSep " " domains;
-          mounts =
-            map (lib.replaceStrings [ "@PROFILE@" ] [ profile ]) base.mounts ++ (overrides.mounts or [ ]);
-        }
+        if images ? ${profile} then
+          # The image carries its tools and allowlist; nothing is built here.
+          removeAttrs merged [
+            "build"
+            "features"
+          ]
+          // {
+            image = images.${profile}.ref;
+          }
+        else
+          lib.recursiveUpdate merged {
+            build.args = {
+              AGENT_ALLOWED_DOMAINS = lib.concatStringsSep " " domains;
+              AGENT_INCLUDE_GITHUB_META_RANGES = if githubMeta then "1" else "0";
+            };
+          }
       )
     );
-  profiles = {
-    audit = auditDomains;
-    fleet = fleetDomains;
-  };
+  profiles = profileSettings;
 in
 stdenvNoCC.mkDerivation {
   pname = "agent-devcontainer";
@@ -131,8 +107,8 @@ stdenvNoCC.mkDerivation {
     install -Dm0644 ${../../config/git/gitconfig} "$templates/dotfiles/config/git/gitconfig"
     install -Dm0644 ${../../config/agents/CLAUDE.md} "$templates/dotfiles/config/agents/CLAUDE.md"
     ${lib.concatStrings (
-      lib.mapAttrsToList (profile: domains: ''
-        ${python3}/bin/python3 -m json.tool ${profileJSON profile domains} "$templates/${profile}.devcontainer.json"
+      lib.mapAttrsToList (profile: settings: ''
+        ${python3}/bin/python3 -m json.tool ${profileJSON profile settings} "$templates/${profile}.devcontainer.json"
       '') profiles
     )}
 

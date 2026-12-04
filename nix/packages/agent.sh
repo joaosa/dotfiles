@@ -234,6 +234,38 @@ stage() {
   printf '%s\n' "$dir/devcontainer.json"
 }
 
+# ensure_image <profile>: for a profile pinned to a Nix-built image, make sure
+# the selected VM has it. The Mac only evaluated the image; a Nix container in
+# the VM builds that exact derivation and streams the result into its Docker.
+ensure_image() {
+  local profile="$1" ref="${AGENT_IMAGE_REF[$1]:-}" drv cache err rc=0
+  [[ -n "$ref" ]] || return 0
+  ! docker image inspect "$ref" &>/dev/null || return 0
+  drv="${AGENT_IMAGE_DRV[$profile]}"
+  echo "Building the $profile image in the $VM VM; the first build downloads its packages." >&2
+  # The derivation and its build inputs travel as a binary cache: thousands
+  # of small files, which a single export stream's argument list cannot carry.
+  # No container log: Docker would also write the image stream to the VM's disk.
+  cache="$(mktemp -d)" || return 1
+  if ! err="$(nix --extra-experimental-features nix-command copy --to "file://$cache?compression=none" "$drv" 2>&1)"; then
+    tail -n 5 <<<"$err" >&2
+    rc=1
+  else
+    # shellcheck disable=SC2016 # expanded inside the builder container
+    tar -C "$cache" -c . \
+      | docker run --rm -i --log-driver none -v agent-nix:/nix "$AGENT_NIX_IMAGE" \
+        sh -c 'mkdir /tmp/drv && tar -x -C /tmp/drv \
+          && nix --extra-experimental-features nix-command copy --no-check-sigs --from file:///tmp/drv "$1" \
+          && out=$(nix-store --realise "$1") && exec "$out"' _ "$drv" \
+      | docker load >&2 || rc=$?
+  fi
+  rm -rf "$cache"
+  ((rc == 0)) || { echo "could not build the $profile image in the $VM VM" >&2; return 1; }
+  docker image inspect "$ref" &>/dev/null \
+    || { echo "the $profile image build did not produce $ref" >&2; return 1; }
+  timing "image build"
+}
+
 # Export one keychain-held credential into the fleet container, or unset it and say so.
 export_secret() {
   local var="$1" service="$2" agent="$3" secret
@@ -323,6 +355,7 @@ launch() {
   [[ "$profile" != audit ]] || audit_mounts_ok \
     || { echo "the audit VM's host mounts differ from its managed colima.yaml; stop it with: colima stop --profile audit" >&2; return 1; }
   config="$(stage "$profile")" || return 1
+  ensure_image "$profile" || return 1
 
   # devcontainerId hashes the id-labels, so the account label isolates the volumes too.
   identity="$(identity_profile "$profile" "$claude_profile")"
@@ -481,7 +514,7 @@ cmd_audit() {
   fi
 
   # The VM mounts the staged templates, so they must exist before it starts.
-  require_commands devcontainer colima docker
+  require_commands devcontainer colima docker ${AGENT_IMAGE_REF[audit]:+nix}
   stage audit >/dev/null || exit 1
   preflight
   echo "Audit profile: no host AI/API credentials or SSH agent are forwarded." >&2

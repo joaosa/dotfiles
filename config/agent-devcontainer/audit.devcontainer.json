@@ -1,10 +1,5 @@
 {
   "name": "Agent Audit",
-  "build": {
-    "args": {
-      "AGENT_INCLUDE_GITHUB_META_RANGES": "0"
-    }
-  },
   "mounts": [
     "source=${localWorkspaceFolder}/.git,target=/workspace/.git,type=bind,readonly"
   ],

@@ -1,19 +1,22 @@
 {
   config,
+  inputs,
   lib,
   pkgs,
   homeDir,
   dotfilesPath,
+  link,
   ...
 }:
 
 # Host-only home config: the agent launcher, Claude profiles, VM and service
 # setup. The Linux agent containers import common.nix without this.
 let
-  link = relativePath: config.lib.file.mkOutOfStoreSymlink "${dotfilesPath}/${relativePath}";
   qwen3AsrModel = import ./qwen3-asr.nix { inherit pkgs; };
   # Same derivation that puts `devc` on PATH; `agent` stages its templates.
-  devc = pkgs.callPackage ../packages/devc.nix { };
+  # Audit runs the Nix-built image; fleet still builds its Dockerfile.
+  images = { inherit ((import ../container { inherit inputs; }).pins) audit; };
+  devc = pkgs.callPackage ../packages/devc.nix { inherit images; };
   hostFiles = {
     ".colima/default/colima.yaml" = {
       source = link "config/colima/colima.yaml";
@@ -149,7 +152,7 @@ let
   # which would shadow the C compiler. Kept next to claudeProfileDirs so a
   # profile rename can't leave a stale alias behind.
   agent = pkgs.callPackage ../packages/agent.nix {
-    inherit devc dotfilesPath;
+    inherit devc dotfilesPath images;
     profiles = claudeProfileKeychainServices;
     defaultProfile = claudeDefaultProfile;
   };
@@ -163,7 +166,7 @@ let
 in
 {
   home = {
-    packages = import ../packages-workstation.nix { inherit pkgs; } ++ [
+    packages = import ../packages-workstation.nix { inherit pkgs devc; } ++ [
       agent
       claudeAlt
     ];

@@ -88,7 +88,12 @@ case "$1" in
     elif [[ "$*" == *agent.devcontainer.devc* ]]; then echo "$DOCKER_PS ${DOCKER_DEVC:-}"
     else echo table; fi ;;
   top) echo "${DOCKER_TOP:-zsh}" ;;
+  # The pinned image exists once a build has loaded it.
+  image) [[ -e "$HOME/.image-loaded" ]] ;;
+  run) cat >/dev/null; exit "${IMAGE_BUILD_RC:-0}" ;;
+  load) cat >/dev/null; [[ -n "${IMAGE_LOAD_NOOP:-}" ]] || touch "$HOME/.image-loaded" ;;
 esac'
+stub nix 'echo "nix $*" >>"$LOG"; exit "${NIX_COPY_RC:-0}"'
 export PATH="$stubs:$PATH" LOG="$log" EXEC_LOG="$exec_log"
 
 fails=0
@@ -167,7 +172,14 @@ expect 1 "usage: agent --help" -- --help extra
 
 # All required host tools are checked before starting the VM or loading keys.
 # A restricted PATH prevents an installed host tool from masking a missing stub.
-for tool in devcontainer colima docker ssh-add; do
+for tool in devcontainer colima docker ssh-add nix; do
+  if [[ "$tool" == nix ]]; then
+    mv "$stubs/$tool" "$stubs/$tool.disabled"
+    PATH="$stubs" expect 1 "required command not found on PATH: $tool" -- audit "$audited"
+    [[ ! -s "$log" ]] || fail "missing $tool allowed audit side effects"
+    mv "$stubs/$tool.disabled" "$stubs/$tool"
+    continue
+  fi
   mv "$stubs/$tool" "$stubs/$tool.disabled"
   PATH="$stubs" expect 1 "required command not found on PATH: $tool" -- fleet acme
   [[ ! -s "$log" ]] || fail "missing $tool allowed fleet side effects"
@@ -311,6 +323,39 @@ not_called "colima start"
 not_called "elsewhere"
 not_called "ctx=colima"
 not_called "$default_host"
+# Audit runs a pinned image: a VM without it builds the pinned derivation in a
+# Nix container there, and a VM that has it builds nothing.
+image_ref="$(sed -n 's/^declare -A AGENT_IMAGE_REF=(\[audit\]=\(.*\))$/\1/p' "$(realpath "$agent")")"
+image_drv="$(sed -n 's/^declare -A AGENT_IMAGE_DRV=(\[audit\]=\(.*\))$/\1/p' "$(realpath "$agent")")"
+[[ "$image_ref" == agent-audit:* && "$image_drv" == /nix/store/*.drv ]] || fail "no pinned audit image: $image_ref $image_drv"
+grep -qF "\"image\": \"$image_ref\"" "$devc/share/agent-devcontainer/audit.devcontainer.json" \
+  || fail "audit devcontainer.json does not run the pinned image"
+if grep -qE '"(build|features)"' "$devc/share/agent-devcontainer/audit.devcontainer.json"; then
+  fail "audit devcontainer.json still builds an image"
+fi
+rm -f "$HOME/.image-loaded"
+AUDIT_VM_STATUS=Running expect 0 "Building the audit image in the audit VM" -- audit "$audited"
+called "nix --extra-experimental-features nix-command copy --to file://"
+called "compression=none $image_drv"
+called "docker run --rm -i --log-driver none -v agent-nix:/nix nixos/nix@sha256:"
+called "docker load | $audit_host"
+called "devcontainer up"
+AUDIT_VM_STATUS=Running expect 0 "" -- audit "$audited"
+not_called "docker run"
+not_called "nix "
+rm -f "$HOME/.image-loaded"
+AUDIT_VM_STATUS=Running IMAGE_BUILD_RC=1 expect 1 "could not build the audit image" -- audit "$audited"
+not_called "devcontainer up"
+rm -f "$HOME/.image-loaded"
+AUDIT_VM_STATUS=Running NIX_COPY_RC=1 expect 1 "could not build the audit image" -- audit "$audited"
+not_called "docker run"
+not_called "devcontainer up"
+rm -f "$HOME/.image-loaded"
+AUDIT_VM_STATUS=Running IMAGE_LOAD_NOOP=1 expect 1 "did not produce $image_ref" -- audit "$audited"
+not_called "devcontainer up"
+# Fleet still builds its Dockerfile.
+expect 0 "" -- fleet acme
+not_called "docker run"
 AUDIT_VM_STATUS=Stopped COLIMA_START_RC=1 expect 1 "could not start the audit Colima VM" -- audit "$audited"
 not_called "devcontainer up"
 # A VM that shares trusted paths, or one with no managed config, is refused.

@@ -91,6 +91,8 @@
         );
       # Just the .nix files, so the lint checks below only rebuild when one of
       # them changes, not on every commit.
+      # The Linux agent container: its home config and the images built from it.
+      container = import ./nix/container { inherit inputs; };
       nixSrc = lib.fileset.toSource {
         root = ./.;
         fileset = lib.fileset.fileFilter (file: file.hasExt "nix") ./.;
@@ -101,19 +103,7 @@
 
       # The same Home Manager config for the Linux agent containers. Evaluated
       # by the container-eval check; building it needs a Linux builder.
-      homeConfigurations.container = home-manager.lib.homeManagerConfiguration {
-        pkgs = import nixpkgs {
-          system = "aarch64-linux";
-          config.allowUnfree = true;
-        };
-        extraSpecialArgs = {
-          inherit inputs;
-          username = "vscode";
-          hostname = "container";
-          system = "aarch64-linux";
-        };
-        modules = [ ./nix/home/container.nix ];
-      };
+      homeConfigurations.container = container.home;
 
       checks = forAllSystems (
         { system, pkgs }:
@@ -176,8 +166,10 @@
           # Runs `agent` against stub host tools; ShellCheck covers the script itself.
           agent =
             let
+              images = { inherit (container.pins) audit; };
               agent = pkgs.callPackage ./nix/packages/agent.nix {
-                devc = pkgs.callPackage ./nix/packages/devc.nix { };
+                inherit images;
+                devc = pkgs.callPackage ./nix/packages/devc.nix { inherit images; };
                 dotfilesPath = "/dotfiles";
                 profiles = {
                   main = "svc-main";
@@ -218,13 +210,20 @@
         }
       );
 
-      packages = forAllSystems (
-        { system, ... }:
-        {
-          darwin-rebuild = nix-darwin.packages.${system}.darwin-rebuild;
-          home-manager = home-manager.packages.${system}.home-manager;
-        }
-      );
+      packages =
+        forAllSystems (
+          { system, ... }:
+          {
+            darwin-rebuild = nix-darwin.packages.${system}.darwin-rebuild;
+            home-manager = home-manager.packages.${system}.home-manager;
+          }
+        )
+        // {
+          # Built in the VMs by `agent`; a Linux CI runner can build them too.
+          aarch64-linux = lib.mapAttrs' (
+            profile: image: lib.nameValuePair "agent-image-${profile}" image
+          ) container.images;
+        };
 
       formatter = forAllSystems ({ pkgs, ... }: pkgs.nixfmt-tree);
     };

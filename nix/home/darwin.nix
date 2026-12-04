@@ -2,12 +2,11 @@
   config,
   lib,
   pkgs,
-  dotfilesPath,
+  link,
   ...
 }:
 
 let
-  link = relativePath: config.lib.file.mkOutOfStoreSymlink "${dotfilesPath}/${relativePath}";
   ollamaPackage = pkgs.stdenvNoCC.mkDerivation (finalAttrs: {
     pname = "ollama-bin";
     version = "0.32.9";

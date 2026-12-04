@@ -1,4 +1,5 @@
 {
+  config,
   pkgs,
   username,
   ...
@@ -23,5 +24,8 @@ in
   };
 
   # Shared facts the split modules read via `config`.
-  _module.args = { inherit homeDir dotfilesPath; };
+  _module.args = {
+    inherit homeDir dotfilesPath;
+    link = relativePath: config.lib.file.mkOutOfStoreSymlink "${dotfilesPath}/${relativePath}";
+  };
 }
