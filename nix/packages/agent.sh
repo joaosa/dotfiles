@@ -240,7 +240,19 @@ stage() {
 ensure_image() {
   local profile="$1" ref="${AGENT_IMAGE_REF[$1]:-}" drv cache err rc=0
   [[ -n "$ref" ]] || return 0
-  ! docker image inspect "$ref" &>/dev/null || return 0
+  # Superseded tags hold gigabytes. Every launch retries, since Docker keeps
+  # one that still backs a container until that container is replaced.
+  prune_images() {
+    local old
+    while read -r old; do
+      [[ "$old" == "$ref" ]] || docker image rm "$old" &>/dev/null || true
+    done < <(docker image ls --format '{{.Repository}}:{{.Tag}}' "${ref%%:*}" 2>/dev/null)
+  }
+  if docker image inspect "$ref" &>/dev/null; then
+    prune_images
+    return 0
+  fi
+  prune_images
   drv="${AGENT_IMAGE_DRV[$profile]}"
   echo "Building the $profile image in the $VM VM; the first build downloads its packages." >&2
   # The derivation and its build inputs travel as a binary cache: thousands
@@ -263,11 +275,16 @@ ensure_image() {
   ((rc == 0)) || { echo "could not build the $profile image in the $VM VM" >&2; return 1; }
   docker image inspect "$ref" &>/dev/null \
     || { echo "the $profile image build did not produce $ref" >&2; return 1; }
-  # Superseded tags hold gigabytes; one still backing a container stays.
-  local old
-  while read -r old; do
-    [[ "$old" == "$ref" ]] || docker image rm "$old" &>/dev/null || true
-  done < <(docker image ls --format '{{.Repository}}:{{.Tag}}' "${ref%%:*}" 2>/dev/null)
+  # A load that ran out of disk still tags the image and exits 0; creating a
+  # container from it is what proves every layer unpacked.
+  local probe
+  if ! probe="$(docker create "$ref" 2>/dev/null)"; then
+    docker image rm "$ref" &>/dev/null || true
+    echo "the $profile image did not unpack in the $VM VM; check its free disk" >&2
+    return 1
+  fi
+  docker rm "$probe" &>/dev/null || true
+  prune_images
   timing "image build"
 }
 

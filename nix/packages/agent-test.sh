@@ -96,6 +96,7 @@ case "$1" in
       *) [[ -e "$HOME/.image-loaded" ]] ;;
     esac ;;
   run) cat >/dev/null; exit "${IMAGE_BUILD_RC:-0}" ;;
+  create) [[ -z "${IMAGE_UNPACK_FAIL:-}" ]] && echo probe ;;
   load) cat >/dev/null; [[ -n "${IMAGE_LOAD_NOOP:-}" ]] || touch "$HOME/.image-loaded" ;;
 esac'
 stub nix 'echo "nix $*" >>"$LOG"; exit "${NIX_COPY_RC:-0}"'
@@ -353,6 +354,10 @@ not_called "docker run"
 not_called "nix "
 rm -f "$HOME/.image-loaded"
 AUDIT_VM_STATUS=Running IMAGE_BUILD_RC=1 expect 1 "could not build the audit image" -- audit "$audited"
+not_called "devcontainer up"
+rm -f "$HOME/.image-loaded"
+AUDIT_VM_STATUS=Running IMAGE_UNPACK_FAIL=1 expect 1 "the audit image did not unpack in the audit VM" -- audit "$audited"
+called "docker image rm $image_ref"
 not_called "devcontainer up"
 rm -f "$HOME/.image-loaded"
 AUDIT_VM_STATUS=Running NIX_COPY_RC=1 expect 1 "could not build the audit image" -- audit "$audited"
