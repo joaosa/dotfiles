@@ -225,10 +225,9 @@
           }
         )
         // {
-          # Built in the VMs by `agent`; a Linux CI runner can build them too.
-          aarch64-linux = lib.mapAttrs' (
-            profile: image: lib.nameValuePair "agent-image-${profile}" image
-          ) container.images;
+          # Built in its VM by `agent`; a Linux CI runner can build it too.
+          # Fleet still builds from the Dockerfile.
+          aarch64-linux.agent-image-audit = container.images.audit;
         };
 
       formatter = forAllSystems ({ pkgs, ... }: pkgs.nixfmt-tree);
