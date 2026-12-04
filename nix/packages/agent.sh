@@ -234,6 +234,12 @@ stage() {
   printf '%s\n' "$dir/devcontainer.json"
 }
 
+AGENT_IMAGE_PROBE=""
+release_image_probe() {
+  [[ -z "$AGENT_IMAGE_PROBE" ]] || docker rm "$AGENT_IMAGE_PROBE" &>/dev/null || true
+  AGENT_IMAGE_PROBE=""
+}
+
 # ensure_image <profile>: for a profile pinned to a Nix-built image, make sure
 # the selected VM has it. The Mac only evaluated the image; a Nix container in
 # the VM builds that exact derivation and streams the result into its Docker.
@@ -243,28 +249,34 @@ ensure_image() {
   # Superseded tags hold gigabytes. Every launch retries, since Docker keeps
   # one that still backs a container until that container is replaced.
   prune_images() {
-    local old
-    while read -r old; do
-      [[ -z "$old" ]] || docker rm "$old" &>/dev/null || true
-    done < <(docker ps -aq --filter label=agent.image-probe=1 2>/dev/null)
+    local old stamp now
+    now="$(date +%s)"
+    # Probes an interrupted launch left behind; a live launch's is younger.
+    while read -r old stamp; do
+      if [[ "$stamp" =~ ^[0-9]+$ ]] && ((now - stamp > 3600)); then
+        docker rm "$old" &>/dev/null || true
+      fi
+    done < <(docker ps -a --filter label=agent.image-probe --format '{{.ID}} {{.Label "agent.image-probe"}}' 2>/dev/null)
     while read -r old; do
       [[ "$old" == "$ref" ]] || docker image rm "$old" &>/dev/null || true
     done < <(docker image ls --format '{{.Repository}}:{{.Tag}}' "${ref%%:*}" 2>/dev/null)
   }
   # A load that ran out of disk still tags the image and exits 0; a container
   # created from it, here or by an earlier launch, proves every layer unpacked.
+  # The probe stays until this launch has its own container, so no launch
+  # pinned to another image can prune this one in between.
   usable() {
-    local probe
     [[ -z "$(docker ps -aq --filter "ancestor=$ref" 2>/dev/null)" ]] || return 0
-    probe="$(docker create --label agent.image-probe=1 "$ref")" || return 1
-    docker rm "$probe" &>/dev/null || true
+    AGENT_IMAGE_PROBE="$(docker create --label "agent.image-probe=$(date +%s)" "$ref")" && return 0
+    AGENT_IMAGE_PROBE=""
+    echo "the $profile image $ref cannot start a container in the $VM VM (Docker's error is above);" \
+      "free space there, or remove the tag to have it rebuilt" >&2
+    return 1
   }
   if docker image inspect "$ref" &>/dev/null; then
-    if usable; then
-      prune_images
-      return 0
-    fi
-    docker image rm "$ref" &>/dev/null || true
+    usable || return 1
+    prune_images
+    return 0
   fi
   prune_images
   # The load holds the image twice over, as layers and unpacked, beside the
@@ -276,7 +288,7 @@ ensure_image() {
     || { echo "could not read the $VM VM's free disk; it may be too full to start a container" >&2; return 1; }
   if ((free_kb < AGENT_IMAGE_FREE_KB)); then
     echo "the $VM VM has $((free_kb / 1048576)) GiB free and the $profile image build needs $((AGENT_IMAGE_FREE_KB / 1048576));" \
-      "free space there, or apply a larger disk from its colima.yaml with colima stop and start" >&2
+      "free space there, or apply a larger disk from its colima.yaml: colima stop --profile $VM, then launch again" >&2
     return 1
   fi
   drv="${AGENT_IMAGE_DRV[$profile]}"
@@ -301,11 +313,7 @@ ensure_image() {
   ((rc == 0)) || { echo "could not build the $profile image in the $VM VM" >&2; return 1; }
   docker image inspect "$ref" &>/dev/null \
     || { echo "the $profile image build did not produce $ref" >&2; return 1; }
-  if ! usable; then
-    docker image rm "$ref" &>/dev/null || true
-    echo "the $profile image did not unpack in the $VM VM; check its free disk" >&2
-    return 1
-  fi
+  usable || return 1
   prune_images
   timing "image build"
 }
@@ -442,8 +450,11 @@ launch() {
     timing "credentials"
 
     cd "$dir" || exit 1
+    local up_rc=0
     devcontainer up --workspace-folder "$dir" --config "$config" \
-      "${identity_args[@]}" "${up_args[@]}" || exit 1
+      "${identity_args[@]}" "${up_args[@]}" || up_rc=$?
+    release_image_probe
+    ((up_rc == 0)) || exit 1
     timing "container startup"
     devcontainer exec --workspace-folder "$dir" --config "$config" \
       "${identity_args[@]}" "${cmd[@]}"
