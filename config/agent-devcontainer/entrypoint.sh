@@ -48,8 +48,11 @@ if [ -e "$generation/home-files" ] && [ ! -e "$home_marker" ]; then
     && cp -a --no-preserve=mode,ownership --remove-destination "$generation/home-files/." /home/vscode/ \
     && ln -sfn "$(readlink -f "$generation/home-path")" /home/vscode/.nix-profile; then
     # -xdev stays on the container's own filesystem, off the volumes and
-    # binds; a file with a second link could be root's own, linked in.
-    find /home/vscode -xdev -user 0 \( -type d -o -links 1 \) \
+    # binds; a file with a second link could be root's own, linked in. The
+    # volumes' own mount points are left for step 1, which judges by them.
+    find /home/vscode -xdev \
+      \( -path /home/vscode/.claude -o -path /home/vscode/.codex -o -path /home/vscode/.config/gh \) -prune \
+      -o -user 0 \( -type d -o -links 1 \) \
       -exec chown -h "$remote_uid:$remote_gid" {} + 2>/dev/null || true
     : >"$home_marker"
     log "home linked to the image's generation"
