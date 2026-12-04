@@ -239,8 +239,35 @@ release_image_probe() {
   [[ -z "$AGENT_IMAGE_PROBE" ]] || docker rm "$AGENT_IMAGE_PROBE" &>/dev/null || true
   AGENT_IMAGE_PROBE=""
 }
+# launch_lock <profile>: one launch at a time prepares a pinned-image profile,
+# from checking its image to creating its container. Launchers from two
+# system generations share the staged config path and prune each other's tags.
+AGENT_LAUNCH_LOCK=""
+launch_lock() {
+  local lock="$HOME/.cache/agent-devcontainer/$1.lock" pid told=0
+  owned_dirs "$HOME/.cache" "${lock%/*}" || return 1
+  until mkdir "$lock" 2>/dev/null; do
+    pid="$(cat "$lock/pid" 2>/dev/null)" || pid=""
+    # A holder that died without releasing is replaced.
+    if [[ "$pid" =~ ^[0-9]+$ ]] && ! kill -0 "$pid" 2>/dev/null; then
+      rm -rf "$lock"
+      continue
+    fi
+    ((told)) || echo "Waiting for another agent $1 launch to finish starting." >&2
+    told=1
+    sleep 1
+  done
+  echo "$$" >"$lock/pid"
+  AGENT_LAUNCH_LOCK="$lock"
+}
+# Only ever this launch's own lock: a later launch may hold the path by now.
+launch_unlock() {
+  [[ -n "$AGENT_LAUNCH_LOCK" && "$(cat "$AGENT_LAUNCH_LOCK/pid" 2>/dev/null)" == "$$" ]] \
+    && rm -rf "$AGENT_LAUNCH_LOCK"
+  AGENT_LAUNCH_LOCK=""
+}
 # Also on any early exit between verifying the image and starting the container.
-trap release_image_probe EXIT
+trap 'release_image_probe; launch_unlock' EXIT
 
 # ensure_image <profile>: for a profile pinned to a Nix-built image, make sure
 # the selected VM has it. The Mac only evaluated the image; a Nix container in
@@ -429,6 +456,7 @@ launch() {
     || { echo "the audit VM's host mounts differ from its managed colima.yaml; stop it with: colima stop --profile audit" >&2; return 1; }
   # Image first: a build can take minutes, and the config staged after it is
   # then this launch's own even if a newer generation staged one meanwhile.
+  [[ -z "${AGENT_IMAGE_REF[$profile]:-}" ]] || launch_lock "$profile" || return 1
   ensure_image "$profile" || return 1
   config="$(stage "$profile")" || return 1
 
@@ -477,6 +505,7 @@ launch() {
     devcontainer up --workspace-folder "$dir" --config "$config" \
       "${identity_args[@]}" "${up_args[@]}" || up_rc=$?
     release_image_probe
+    launch_unlock
     ((up_rc == 0)) || exit 1
     timing "container startup"
     devcontainer exec --workspace-folder "$dir" --config "$config" \

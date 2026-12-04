@@ -209,7 +209,13 @@ fi
 probe_dir="$(mktemp -d)"
 # A probe records "reachable" only on a successful connect; the file is absent
 # for a blocked host, so a probe crashing reads as blocked, never as reachable.
-probe() { curl --connect-timeout 5 --max-time 10 "$@" >/dev/null 2>&1 && echo reachable; }
+# Judged by whether the TLS handshake finished, not by curl's exit status, so
+# a slow response is neither mistaken for a block nor left to hold up startup.
+probe() {
+  local handshake
+  handshake="$(curl -s -o /dev/null --connect-timeout 5 --max-time 10 -w '%{time_appconnect}' "$@" 2>/dev/null)" || true
+  case "$handshake" in '' | 0.000000) ;; *) echo reachable ;; esac
+}
 
 # Negative checks are the security-critical assertions: a non-allowlisted host
 # and any IPv6 egress must be blocked. Literal IPs: DNS would fail them anyway.
