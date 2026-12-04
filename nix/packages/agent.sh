@@ -318,10 +318,20 @@ ensure_image() {
   # The load holds the image twice over, as layers and unpacked, beside the
   # one still in use; a VM created with a smaller disk needs a restart first.
   local free_kb
-  free_kb="$(docker run --rm --log-driver none -v agent-nix:/nix "$AGENT_NIX_IMAGE" \
-    df -Pk /nix </dev/null | awk 'NR == 2 { print $4 }')"
-  [[ "$free_kb" =~ ^[0-9]+$ ]] \
-    || { echo "could not read the $VM VM's free disk through its builder container (Docker's error, if any, is above)" >&2; return 1; }
+  builder_free() {
+    free_kb="$(docker run --rm --log-driver none -v agent-nix:/nix "$AGENT_NIX_IMAGE" \
+      df -Pk /nix </dev/null | awk 'NR == 2 { print $4 }')"
+    [[ "$free_kb" =~ ^[0-9]+$ ]] \
+      || { echo "could not read the $VM VM's free disk through its builder container (Docker's error, if any, is above)" >&2; return 1; }
+  }
+  builder_free || return 1
+  if ((free_kb < AGENT_IMAGE_FREE_KB)); then
+    # Each build roots its image in the builder's store; what earlier
+    # generations left besides that is reclaimed before giving up.
+    docker run --rm --log-driver none -v agent-nix:/nix "$AGENT_NIX_IMAGE" \
+      nix-store --gc </dev/null &>/dev/null || true
+    builder_free || return 1
+  fi
   if ((free_kb < AGENT_IMAGE_FREE_KB)); then
     echo "the $VM VM has $((free_kb / 1048576)) GiB free and the $profile image build needs $((AGENT_IMAGE_FREE_KB / 1048576));" \
       "free space there, or apply a larger disk from its colima.yaml: colima stop --profile $VM, then launch again" >&2
@@ -342,7 +352,8 @@ ensure_image() {
       | docker run --rm -i --log-driver none -v agent-nix:/nix "$AGENT_NIX_IMAGE" \
         sh -c 'mkdir /tmp/drv && tar -x -C /tmp/drv \
           && nix --extra-experimental-features nix-command copy --no-check-sigs --from file:///tmp/drv "$1" \
-          && out=$(nix-store --realise "$1") && exec "$out"' _ "$drv" \
+          && out=$(nix-store --realise --add-root "/nix/var/nix/gcroots/agent-$2" "$1") \
+          && exec "$out"' _ "$drv" "$profile" \
       | docker load >&2 || rc=$?
   fi
   rm -rf "$cache"
@@ -486,7 +497,8 @@ launch() {
   [[ "$profile" != audit ]] || bound="${config%/*}/dotfiles"
   while read -r source; do
     # Checked before anything is removed: Docker would refuse the bind anyway.
-    [[ -e "$bound$source" ]] || { echo "missing file the container binds: $bound$source" >&2; return 1; }
+    [[ -f "$bound$source" && -r "$bound$source" ]] \
+      || { echo "not a readable file, and the container binds it: $bound$source" >&2; return 1; }
     template+=":$(stat -L -c '%d.%i' -- "$bound$source")" || return 1
   done < <(jq -r '.mounts[]? | capture("source=\\$\\{localEnv:DOTFILES_PATH\\}(?<path>[^,]+),")? | .path' "$config")
   if [[ "${REBUILD:-0}" != 1 && -n "$id" && "$built" != "$template" ]]; then
