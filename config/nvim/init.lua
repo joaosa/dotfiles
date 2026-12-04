@@ -108,7 +108,7 @@ vim.filetype.add({
 -- Pin plugins in the dotfiles repo, beside the real init.lua
 local lockfile = vim.fs.dirname(vim.uv.fs_realpath(debug.getinfo(1, "S").source:sub(2))) .. "/lazy-lock.json"
 -- A read-only config (the agent image's) seeds a writable copy for lazy to update
-if not vim.uv.fs_access(lockfile, "W") then
+if vim.uv.fs_stat(lockfile) and not vim.uv.fs_access(lockfile, "W") then
   local copy = vim.fn.stdpath("state") .. "/lazy-lock.json"
   if not vim.uv.fs_stat(copy) then
     vim.fn.mkdir(vim.fs.dirname(copy), "p")

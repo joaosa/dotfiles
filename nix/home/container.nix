@@ -34,6 +34,12 @@ in
       # The linker Rust and cgo drive, and cmp and diff: macOS has its own.
       pkgs.gcc
       pkgs.diffutils
+      # What native crates build against, found through pkg-config.
+      pkgs.cmake
+      pkgs.libde265
+      pkgs.sqlite.dev
+      pkgs.sqlite.out
+      pkgs.x265.dev
     ];
 
     file = {
@@ -49,6 +55,8 @@ in
 
     # The one UTF-8 locale glibc carries without a locale archive.
     sessionVariables.LANG = lib.mkForce "C.UTF-8";
+    # Where bindgen looks for libclang.
+    sessionVariables.LIBCLANG_PATH = "${lib.getLib pkgs.libclang}/lib";
   };
 
   _module.args = { inherit homeDir link; };
