@@ -358,12 +358,18 @@ called "devcontainer up"
 called "docker rm probe"
 AUDIT_VM_STATUS=Running expect 0 "" -- audit "$audited"
 not_called "docker run"
-# A lock left by a dead launch is taken over, and released afterwards.
-mkdir -p "$HOME/.cache/agent-devcontainer/audit.lock"
-echo 999999 >"$HOME/.cache/agent-devcontainer/audit.lock/pid"
-AUDIT_VM_STATUS=Running expect 0 "" -- audit "$audited"
+# The launch lock is the kernel's: a second launch waits while one holds it,
+# and a holder that dies releases it.
+exec 8>"$HOME/.cache/agent-devcontainer/audit.lock"
+python3 -c 'import fcntl; fcntl.flock(8, fcntl.LOCK_EX)'
+(sleep 2; python3 -c 'import fcntl; fcntl.flock(8, fcntl.LOCK_UN)') &
+AUDIT_VM_STATUS=Running expect 0 "Waiting for another agent audit launch" -- audit "$audited"
 called "devcontainer up"
-[[ ! -e "$HOME/.cache/agent-devcontainer/audit.lock" ]] || fail "audit launch left its lock behind"
+wait
+exec 8>&-
+ln -sfn /dev/null "$HOME/.cache/agent-devcontainer/audit.lock"
+AUDIT_VM_STATUS=Running expect 1 "refusing symlinked lock file" -- audit "$audited"
+rm -f "$HOME/.cache/agent-devcontainer/audit.lock"
 not_called "nix "
 rm -f "$HOME/.image-loaded"
 AUDIT_VM_STATUS=Running IMAGE_BUILD_RC=1 expect 1 "could not build the audit image" -- audit "$audited"

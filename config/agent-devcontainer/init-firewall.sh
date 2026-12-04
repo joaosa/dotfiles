@@ -209,18 +209,22 @@ fi
 probe_dir="$(mktemp -d)"
 # A probe records "reachable" only on a successful connect; the file is absent
 # for a blocked host, so a probe crashing reads as blocked, never as reachable.
-# Judged by whether the TLS handshake finished, not by curl's exit status, so
-# a slow response is neither mistaken for a block nor left to hold up startup.
+# probe <tcp|tls> <curl args>: judged by how far the connection got, not by
+# curl's exit status. A denied host fails the check once TCP connects; an
+# allowed one passes once TLS completes, however slow its response is.
 probe() {
-  local handshake
-  handshake="$(curl -s -o /dev/null --connect-timeout 5 --max-time 10 -w '%{time_appconnect}' "$@" 2>/dev/null)" || true
-  case "$handshake" in '' | 0.000000) ;; *) echo reachable ;; esac
+  local stage="$1" times reached
+  shift
+  times="$(curl -s -o /dev/null --connect-timeout 5 --max-time 10 \
+    -w '%{time_connect}/%{time_appconnect}' "$@" 2>/dev/null)" || true
+  if [ "$stage" = tls ]; then reached="${times#*/}"; else reached="${times%/*}"; fi
+  case "$reached" in '' | 0.000000) ;; *) echo reachable ;; esac
 }
 
 # Negative checks are the security-critical assertions: a non-allowlisted host
 # and any IPv6 egress must be blocked. Literal IPs: DNS would fail them anyway.
-probe https://1.1.1.1 > "$probe_dir/neg-v4" &
-probe -6 'https://[2606:4700:4700::1111]' > "$probe_dir/neg-v6" &
+probe tcp https://1.1.1.1 > "$probe_dir/neg-v4" &
+probe tcp -6 'https://[2606:4700:4700::1111]' > "$probe_dir/neg-v6" &
 
 # Positive check: confirm at least one configured domain is reachable, drawn
 # from the allowlist rather than hardcoded endpoints. A single domain whose CDN
@@ -229,7 +233,7 @@ probe -6 'https://[2606:4700:4700::1111]' > "$probe_dir/neg-v6" &
 probed=0
 for domain in "${allowed_domains[@]}"; do
   [ "$probed" -ge 5 ] && break
-  probe "https://$domain" > "$probe_dir/pos-$probed" &
+  probe tls "https://$domain" > "$probe_dir/pos-$probed" &
   probed=$((probed + 1))
 done
 wait

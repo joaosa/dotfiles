@@ -244,26 +244,26 @@ release_image_probe() {
 # system generations share the staged config path and prune each other's tags.
 AGENT_LAUNCH_LOCK=""
 launch_lock() {
-  local lock="$HOME/.cache/agent-devcontainer/$1.lock" pid told=0
+  [[ -z "$AGENT_LAUNCH_LOCK" ]] || return 0
+  local lock="$HOME/.cache/agent-devcontainer/$1.lock"
   owned_dirs "$HOME/.cache" "${lock%/*}" || return 1
-  until mkdir "$lock" 2>/dev/null; do
-    pid="$(cat "$lock/pid" 2>/dev/null)" || pid=""
-    # A holder that died without releasing is replaced.
-    if [[ "$pid" =~ ^[0-9]+$ ]] && ! kill -0 "$pid" 2>/dev/null; then
-      rm -rf "$lock"
-      continue
-    fi
-    ((told)) || echo "Waiting for another agent $1 launch to finish starting." >&2
-    told=1
-    sleep 1
-  done
-  echo "$$" >"$lock/pid"
+  [[ ! -L "$lock" ]] || { echo "refusing symlinked lock file: $lock" >&2; return 1; }
+  # The kernel holds the lock on this descriptor: taken atomically, and
+  # dropped when the launcher exits however it dies.
+  exec 9>"$lock" || return 1
+  python3 -c 'import fcntl, sys
+try:
+    fcntl.flock(9, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except OSError:
+    print(f"Waiting for another agent {sys.argv[1]} launch to finish starting.", file=sys.stderr)
+    fcntl.flock(9, fcntl.LOCK_EX)' "$1" || return 1
   AGENT_LAUNCH_LOCK="$lock"
 }
-# Only ever this launch's own lock: a later launch may hold the path by now.
+# Unlocks this launch's own descriptor only, so it is safe to repeat.
 launch_unlock() {
-  [[ -n "$AGENT_LAUNCH_LOCK" && "$(cat "$AGENT_LAUNCH_LOCK/pid" 2>/dev/null)" == "$$" ]] \
-    && rm -rf "$AGENT_LAUNCH_LOCK"
+  [[ -n "$AGENT_LAUNCH_LOCK" ]] || return 0
+  python3 -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_UN)' 2>/dev/null || true
+  exec 9>&-
   AGENT_LAUNCH_LOCK=""
 }
 # Also on any early exit between verifying the image and starting the container.
@@ -329,12 +329,12 @@ ensure_image() {
     return 1
   fi
   drv="${AGENT_IMAGE_DRV[$profile]}"
+  cache="$(mktemp -d)" || return 1
   AGENT_IMAGE_BUILD="$(docker create --label "agent.image-build=$(date +%s)" "$AGENT_NIX_IMAGE" true 2>/dev/null)" || AGENT_IMAGE_BUILD=""
   echo "Building the $profile image in the $VM VM; the first build downloads its packages." >&2
   # The derivation and its build inputs travel as a binary cache: thousands
   # of small files, which a single export stream's argument list cannot carry.
   # No container log: Docker would also write the image stream to the VM's disk.
-  cache="$(mktemp -d)" || return 1
   if ! err="$(nix --extra-experimental-features nix-command copy --to "file://$cache?compression=none" "$drv" 2>&1)"; then
     tail -n 5 <<<"$err" >&2
     rc=1
@@ -624,6 +624,8 @@ cmd_audit() {
 
   # The VM mounts the staged templates, so they must exist before it starts.
   require_commands devcontainer colima docker ${AGENT_IMAGE_REF[audit]:+nix}
+  # Locked from here: this staging is what launch later reads back.
+  [[ -z "${AGENT_IMAGE_REF[audit]:-}" ]] || launch_lock audit || exit 1
   stage audit >/dev/null || exit 1
   preflight
   echo "Audit profile: no host AI/API credentials or SSH agent are forwarded." >&2

@@ -183,6 +183,7 @@
                 nativeBuildInputs = [
                   pkgs.git
                   pkgs.jq
+                  pkgs.python3
                   pkgs.shellcheck
                   pkgs.zsh
                 ];

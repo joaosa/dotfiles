@@ -10,6 +10,7 @@
   gnused,
   gnutar,
   jq,
+  python3,
   devc,
   dotfilesPath,
   # Claude profile name -> keychain service holding its OAuth token.
@@ -37,6 +38,7 @@ let
       gnused
       gnutar
       jq
+      python3
     ];
     text = ''
       AGENT_DEVC=${devc}
