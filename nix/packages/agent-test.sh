@@ -1,10 +1,9 @@
 # shellcheck shell=bash disable=SC2016 # stub bodies expand when the stub runs
 # Exercises `agent` against stub host tools in a throwaway $HOME.
-# Usage: agent-test.sh <path-to-agent> <path-to-post-start.sh>
+# Usage: agent-test.sh <path-to-agent>
 set -euo pipefail
 
 agent="$1"
-post_start="$2"
 spec="$(sed -n 's/^AGENT_SPEC=//p' "$(realpath "$agent")")"
 work="$(mktemp -d)"
 export HOME="$work/home" USER=tester
@@ -506,57 +505,6 @@ VM_STATUS=Stopped OTHER_VM_STATUS=Running expect 1 "FAIL  colima VM running" -- 
 COLIMA_SSH_RC=255 expect 1 "FAIL  VM mount list readable" -- doctor
 has "FAIL  host ~/.ssh hidden from the VM"
 has "ok    keychain item svc-alt"
-
-# Startup refresh: stub all updater commands; never contact a registry or log in.
-stub claude 'echo "claude $*" >>"$LOG"; exit "${UPDATE_RC:-0}"'
-stub codex 'echo "codex $*" >>"$LOG"; echo "codex-cli 1.0.0"'
-stub npm 'echo "npm $*" >>"$LOG"; echo '\''{"1.0.0":"2020-01-01T00:00:00.000Z"}'\'''
-stub date 'echo "2021-01-01T00:00:00.000Z"'
-export AGENT_UPDATE_AGENTS=1
-unset CODEX_API_KEY
-stamp="$HOME/.agent-update-stamp"
-attempt_stamp="$HOME/.agent-update-attempt"
-startup() {
-  : >"$log"
-  startup_out=$(bash "$post_start" 2>&1) || fail "post-start failed: $startup_out"
-}
-UPDATE_RC=1 startup
-called "claude update"
-called "npm view"
-[[ -f "$attempt_stamp" && ! -e "$stamp" ]] || fail "failed refresh recorded as success"
-startup
-[[ ! -s "$log" ]] || fail "refresh retried during cooldown"
-
-# Once the cooldown expires, retry; success then suppresses checks for a day.
-touch -t 202001010000 "$attempt_stamp"
-startup
-called "claude update"
-[[ -f "$stamp" ]] || fail "successful refresh not recorded"
-touch -t 202001010000 "$attempt_stamp"
-startup
-[[ ! -s "$log" ]] || fail "successful refresh retried within a day"
-touch -t 202001010000 "$stamp"
-startup
-called "claude update"
-
-# Audit stays pinned even when both stamps are old.
-touch -t 202001010000 "$stamp" "$attempt_stamp"
-AGENT_UPDATE_AGENTS=0 startup
-[[ ! -s "$log" ]] || fail "audit attempted an update"
-
-# Skip only updates: authentication still runs, timing omits credentials, and
-# neither cooldown stamp is changed by a skipped refresh.
-mkdir -p "$HOME/.codex"
-before=$(stat -c '%Y' "$stamp" "$attempt_stamp")
-AGENT_SKIP_UPDATE=1 AGENT_TIMING=1 CODEX_API_KEY=test-only-key startup
-called "codex login --with-api-key"
-not_called "npm"
-not_called "claude update"
-[[ "$before" == "$(stat -c '%Y' "$stamp" "$attempt_stamp")" ]] || fail "skip updated cooldown stamps"
-[[ "$startup_out" == *"[devcontainer timing] agent updates:"* \
-  && "$startup_out" == *"[devcontainer timing] Codex authentication:"* \
-  && "$startup_out" != *"test-only-key"* ]] || fail "startup timing missing or exposed a key"
-[[ -s "$HOME/.codex/.api-key-hash" ]] || fail "skip disabled authentication"
 
 if ((fails)); then
   echo "$fails agent test(s) failed" >&2

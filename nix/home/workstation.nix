@@ -56,7 +56,7 @@ let
   # Explicit, not `lib.head`: attrNames sorts alphabetically, which would make
   # ccuse's unset-vs-export default land on alt.
   claudeDefaultProfile = "main";
-  # Also hardcoded in the config/agent-devcontainer/*.devcontainer.json mounts.
+  # Also hardcoded in the nix/container skills mounts.
   claudeSharedDir = "${homeDir}/.claude-shared";
   # force + the flake's backupFileExtension move pre-existing real files to *.hm-backup.
   sharedLink = item: {

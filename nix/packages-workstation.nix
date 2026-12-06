@@ -11,8 +11,6 @@ in
 [
   pkgs._1password-cli
   pkgs.colima
-  # devcontainer CLI, driven by the pinned `devc` wrapper below.
-  (pkgs.devcontainer.override { inherit nodejs; })
   pkgs.dive
   pkgs.docker
   pkgs.docker-buildx

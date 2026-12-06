@@ -5,9 +5,9 @@ set -euo pipefail
 IFS=$'\n\t'
 
 allowed_domains_file=/etc/agent-devcontainer/allowed-domains
-# Baked into the image and validated as 0/1 by apply-firewall.sh, this script's
-# only entry point (the sudoers rule exposes nothing else), so no fallback
-# default here — the Dockerfile ARG is the single owner of the default.
+# Installed from the system directory and validated as 0/1 by
+# apply-firewall.sh, this script's only entry point, so no fallback default
+# here: the profile's githubMeta setting is its single owner.
 include_github_meta_ranges="$(tr -d '[:space:]' < /etc/agent-devcontainer/include-github-meta)"
 # Real octets only: a garbage A record like 999.1.1.1 must be dropped here,
 # not abort the whole batched `ipset restore` and brick the start fail-closed.

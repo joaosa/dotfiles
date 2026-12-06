@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Root-invoked firewall applier. Runs via a no-argument sudo rule so the
-# untrusted vscode user cannot supply the allowlist payload: the domain list is
-# baked into the image at build time as a root-owned, world-unwritable file,
-# validated here, then written to a root-only path the firewall reads.
+# Firewall applier, run by the root entrypoint. The untrusted vscode user
+# cannot supply the allowlist payload: the entrypoint installs the domain list
+# from the system directory as a root-owned, world-unwritable file, validated
+# here, then written to a root-only path the firewall reads.
 set -euo pipefail
 
 config_dir=/etc/agent-devcontainer
@@ -24,8 +24,8 @@ fail_closed() {
 }
 trap fail_closed EXIT
 
-# A baked input is only trustworthy if the agent could not have rewritten it
-# between build and apply: reject symlinks (which could redirect the read into
+# An input is only trustworthy if the agent could not have rewritten it
+# before it is applied: reject symlinks (which could redirect the read into
 # agent-writable storage) and anything not owned by root or writable by others.
 require_trusted_file() {
   local file="$1" owner mode
@@ -43,18 +43,17 @@ require_trusted_file() {
 require_trusted_file "$domains_in"
 require_trusted_file "$meta_in"
 
-# An empty allowlist means the image was built without AGENT_ALLOWED_DOMAINS.
+# An empty allowlist means the profile was built without domains.
 # Fail loudly instead of silently applying a narrower default: a firewall that
 # quietly permits two domains looks identical to one applying the real policy.
 mapfile -t domains < <(tr ', ' '\n' < "$domains_in" | sed '/^$/d' | sort -u)
 if [ "${#domains[@]}" -eq 0 ]; then
-  echo "[devcontainer] No allowed domains baked into this image; rebuild with" \
-    "AGENT_ALLOWED_DOMAINS set, or disable AGENT_ENABLE_FIREWALL" >&2
+  echo "[devcontainer] This profile's system has no allowed domains; see nix/container/profiles.nix" >&2
   exit 1
 fi
 
 # Validate only: init-firewall.sh reads the trusted file itself, like the
-# allowlist, so the flag has one channel and the Dockerfile ARG one default.
+# allowlist, so the flag has one channel: the profile's githubMeta setting.
 include_meta="$(tr -d '[:space:]' < "$meta_in")"
 case "$include_meta" in
   0 | 1) ;;

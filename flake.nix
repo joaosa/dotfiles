@@ -187,9 +187,9 @@
                 ];
               }
               ''
-                shellcheck ${./nix/packages/agent-test.sh} ${./config/agent-devcontainer/post-start.sh}
+                shellcheck ${./nix/packages/agent-test.sh} ${./config/agent-devcontainer/session.sh}
                 zsh -n ${agent}/share/zsh/site-functions/_agent
-                bash ${./nix/packages/agent-test.sh} ${lib.getExe agent} ${./config/agent-devcontainer/post-start.sh}
+                bash ${./nix/packages/agent-test.sh} ${lib.getExe agent}
                 touch $out
               '';
         }
