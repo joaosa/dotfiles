@@ -80,7 +80,7 @@ case "$1" in
     [[ "${DOCKER_PS_RC:-0}" == 0 ]] || exit "$DOCKER_PS_RC"
     [[ -z "${DOCKER_PS:-}" ]] && exit 0
     if [[ "$*" == *-aq* ]]; then echo "$DOCKER_PS"
-    elif [[ "$*" == *"{{.State}}"* ]]; then echo "$DOCKER_PS ${DOCKER_STATE:-running} ${DOCKER_SYSTEM:-}"
+    elif [[ "$*" == *"{{.State}}"* ]]; then echo "$DOCKER_PS ${DOCKER_STATE:-running} ${DOCKER_SPEC:-} ${DOCKER_SYSTEM:-}"
     elif [[ "$*" == *agent.devcontainer.system* ]]; then echo "${DOCKER_SYSTEM:-}"
     else echo table; fi ;;
   top) echo "${DOCKER_TOP:-zsh}" ;;
@@ -212,6 +212,8 @@ done
 
 # Each profile's pinned system, and the derivation that builds it.
 fleet_system="$(jq -r .fleet.system "$spec")"
+fleet_id="$(jq -r .fleet.id "$spec")"
+[[ "$fleet_id" =~ ^[0-9a-f]{64}$ && "$fleet_id" != "$(jq -r .audit.id "$spec")" ]] || fail "no container spec id: $fleet_id"
 audit_system="$(jq -r .audit.system "$spec")"
 audit_drv="$(jq -r .audit.drv "$spec")"
 [[ "$fleet_system" == /nix/store/*-agent-system-fleet && "$audit_system" == /nix/store/*-agent-system-audit \
@@ -249,7 +251,7 @@ expect 0 "Building this system in the default VM" -- fleet acme
 called "nix --extra-experimental-features nix-command copy --to file://"
 called "docker run --rm -i --log-driver none -v agent-nix:/nix nixos/nix@sha256:"
 called "docker run -d --name agent-fleet-"
-called "--label=devcontainer.local_folder=$org --label=agent.devcontainer.profile=fleet --label agent.devcontainer.system=$fleet_system --label agent.devcontainer.org=acme"
+called "--label=devcontainer.local_folder=$org --label=agent.devcontainer.profile=fleet --label agent.devcontainer.spec=$fleet_id --label agent.devcontainer.system=$fleet_system --label agent.devcontainer.org=acme"
 called "--mount=type=bind,src=$org,dst=/workspace"
 called "--mount=type=bind,src=$HOME/.claude-shared/skills,dst=/home/vscode/.claude/skills,readonly"
 # The volumes keep the names the Dev Container CLI gave them.
@@ -315,33 +317,42 @@ has "[agent timing] container startup:"
 EXEC_RC=7 expect 7 "" -- fleet acme
 
 # An existing container on the pinned system is reused; a stopped one started.
-DOCKER_PS=c1 DOCKER_SYSTEM="$fleet_system" CWD="$org" expect 0 "" -- fleet -p alt
+DOCKER_PS=c1 DOCKER_SPEC="$fleet_id" DOCKER_SYSTEM="$fleet_system" CWD="$org" expect 0 "" -- fleet -p alt
 not_called "docker run"
 not_called "docker rm"
 not_called "docker start"
 called "c1 $fleet_system/bin/session zsh"
-DOCKER_PS=c1 DOCKER_STATE=exited DOCKER_SYSTEM="$fleet_system" expect 0 "" -- fleet acme
+DOCKER_PS=c1 DOCKER_STATE=exited DOCKER_SPEC="$fleet_id" DOCKER_SYSTEM="$fleet_system" expect 0 "" -- fleet acme
 called "docker start c1"
 not_called "docker run"
-DOCKER_PS=c1 DOCKER_STATE=exited DOCKER_SYSTEM="$fleet_system" DOCKER_START_RC=1 expect 1 "could not start this workspace's container" -- fleet acme
+DOCKER_PS=c1 DOCKER_STATE=exited DOCKER_SPEC="$fleet_id" DOCKER_SYSTEM="$fleet_system" DOCKER_START_RC=1 expect 1 "could not start this workspace's container" -- fleet acme
 not_called "docker exec"
 # --rebuild and a system change both replace it, once the new system is there.
-DOCKER_PS=c1 DOCKER_SYSTEM="$fleet_system" expect 0 "" -- fleet acme --rebuild
+DOCKER_PS=c1 DOCKER_SPEC="$fleet_id" DOCKER_SYSTEM="$fleet_system" expect 0 "" -- fleet acme --rebuild
 called "docker rm -f c1"
 called "docker run -d"
-DOCKER_PS=c1 DOCKER_SYSTEM=/nix/store/old-agent-system-fleet expect 0 "system changed since it was created; replacing it" -- fleet acme
+DOCKER_PS=c1 DOCKER_SPEC=old DOCKER_SYSTEM=/nix/store/old-agent-system-fleet expect 0 "system changed since it was created; replacing it" -- fleet acme
 called "docker rm -f c1"
 called "newcid $fleet_system/bin/session zsh"
-# A container from before systems carries no label: it cannot be attached.
-DOCKER_PS=c1 DOCKER_TOP="node /usr/local/bin/claude" expect 0 "system changed since it was created; replacing it" -- fleet acme
+# The same system run with other arguments is a change too.
+DOCKER_PS=c1 DOCKER_SPEC=old DOCKER_SYSTEM="$fleet_system" expect 0 "replacing it" -- fleet acme
+called "docker rm -f c1"
+# A container from before systems carries no labels and cannot be attached:
+# it is replaced, unless agents are at work in it.
+DOCKER_PS=c1 expect 0 "system changed since it was created; replacing it" -- fleet acme
+called "docker rm -f c1"
+DOCKER_PS=c1 DOCKER_TOP="node /usr/local/bin/claude" expect 1 "predates this launcher and cannot be attached" -- fleet acme
+not_called "docker rm"
+not_called "docker exec"
+DOCKER_PS=c1 DOCKER_TOP="node /usr/local/bin/claude" expect 0 "" -- fleet acme --rebuild
 called "docker rm -f c1"
 # Agents at work keep their container, and its own system serves the session.
-DOCKER_PS=c1 DOCKER_SYSTEM=/nix/store/old-agent-system-fleet DOCKER_TOP="/nix/store/x-claude/bin/claude --resume" \
+DOCKER_PS=c1 DOCKER_SPEC=old DOCKER_SYSTEM=/nix/store/old-agent-system-fleet DOCKER_TOP="/nix/store/x-claude/bin/claude --resume" \
   expect 0 "it stays on the system it was created from" -- fleet acme
 not_called "docker rm"
-not_called "docker run"
+not_called "docker run -d"
 called "c1 /nix/store/old-agent-system-fleet/bin/session zsh"
-DOCKER_PS=c1 DOCKER_SYSTEM=/nix/store/old-agent-system-fleet DOCKER_TOP="/nix/store/x-claude/bin/claude --resume" \
+DOCKER_PS=c1 DOCKER_SPEC=old DOCKER_SYSTEM=/nix/store/old-agent-system-fleet DOCKER_TOP="/nix/store/x-claude/bin/claude --resume" \
   expect 0 "" -- fleet acme --rebuild
 called "docker rm -f c1"
 # Nothing is removed unless its replacement can be built and created.
@@ -353,10 +364,10 @@ DOCKER_PS=c1 NIX_COPY_RC=1 expect 1 "could not build this system in the default 
 not_called "docker run --rm -i"
 not_called "docker rm"
 # A build keeps the systems containers were created from.
-DOCKER_PS=c1 DOCKER_SYSTEM=/nix/store/old-agent-system-fleet expect 0 "" -- fleet acme
+DOCKER_PS=c1 DOCKER_SPEC=old DOCKER_SYSTEM=/nix/store/old-agent-system-fleet expect 0 "" -- fleet acme
 called "$fleet_system /nix/var/nix/gcroots/agent/${fleet_system##*/} /nix/store/"
-called ".drv /nix/store/old-agent-system-fleet | token=none"
-DOCKER_PS=c1 DOCKER_SYSTEM="$fleet_system" DOCKER_RM_RC=1 expect 1 "could not remove this workspace's old container" -- fleet acme --rebuild
+called ".drv ! -name old-agent-system-fleet | token=none"
+DOCKER_PS=c1 DOCKER_SPEC="$fleet_id" DOCKER_SYSTEM="$fleet_system" DOCKER_RM_RC=1 expect 1 "could not remove this workspace's old container" -- fleet acme --rebuild
 not_called "docker run -d"
 DOCKER_RUN_RC=125 expect 1 "could not create this workspace's container" -- fleet acme
 not_called "docker exec"
@@ -364,15 +375,15 @@ BASE_IMAGE_RC=1 expect 0 "" -- fleet acme
 called "docker import - agent-base:1"
 
 # Agents left running after the shell exits.
-DOCKER_PS=c1 DOCKER_SYSTEM="$fleet_system" DOCKER_TOP="node /usr/local/bin/claude" expect 0 "agent stop acme" -- fleet acme
-DOCKER_PS=c1 DOCKER_SYSTEM="$fleet_system" DOCKER_TOP="zsh" expect 0 "" -- fleet acme
+DOCKER_PS=c1 DOCKER_SPEC="$fleet_id" DOCKER_SYSTEM="$fleet_system" DOCKER_TOP="node /usr/local/bin/claude" expect 0 "agent stop acme" -- fleet acme
+DOCKER_PS=c1 DOCKER_SPEC="$fleet_id" DOCKER_SYSTEM="$fleet_system" DOCKER_TOP="zsh" expect 0 "" -- fleet acme
 [[ "$out" != *"agent stop"* ]] || fail "warned about agents with none running"
 
 # Audit: no credentials or agent forwarding; defaults to the current directory.
 rm -f "$HOME/.system-built"
 CLAUDE_CODE_OAUTH_TOKEN=inherited CODEX_API_KEY=inherited CWD="$audited" expect 0 "Building this system in the audit VM" -- audit
 called "compression=none $audit_drv"
-called "--label=devcontainer.local_folder=$audited --label=agent.devcontainer.profile=audit --label agent.devcontainer.system=$audit_system --label agent.devcontainer.org= "
+called "--label=devcontainer.local_folder=$audited --label=agent.devcontainer.profile=audit --label agent.devcontainer.spec=$(jq -r .audit.id "$spec") --label agent.devcontainer.system=$audit_system --label agent.devcontainer.org= "
 called "--mount=type=bind,src=$audited/.git,dst=/workspace/.git,readonly"
 called "docker exec --interactive --user 1000:1000 --workdir /workspace --env TERM --env COLORTERM --env AGENT_TIMING newcid $audit_system/bin/session zsh | token=none account=none"
 if grep -F "docker run -d" "$log" | grep -q "ssh-auth.sock"; then fail "audit was given the SSH agent"; fi

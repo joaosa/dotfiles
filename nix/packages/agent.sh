@@ -191,7 +191,8 @@ preflight() {
 }
 
 # spec <profile> <filter>: a value from the profile's pinned system: its store
-# path, the derivation that builds it, and how a container of it is run.
+# path, the derivation that builds it, how a container of it is run, and the
+# id of those that containers are labelled with.
 spec() {
   jq -r --arg profile "$1" ".[\$profile] | $2" "$AGENT_SPEC"
 }
@@ -220,9 +221,10 @@ volume_id() {
 #
 # Each system has a collection root there. A launch only adds or renews one;
 # a build first drops roots that no container was created from and that are
-# over an hour old, so a system another launch just chose is never collected.
+# over an hour old, so a system another launch just chose is not collected.
 ensure_system() {
-  local system="$1" drv="$2" root="/nix/var/nix/gcroots/agent/${1##*/}" cache err used rc=0
+  local system="$1" drv="$2" root="/nix/var/nix/gcroots/agent/${1##*/}" cache err used name rc=0
+  local -a keep=()
   # shellcheck disable=SC2016 # expanded inside the builder container
   docker run --rm --log-driver none -v agent-nix:/nix "$AGENT_NIX_IMAGE" \
     sh -c 'test -e "$1/bin/init" && nix-store --realise --add-root "$2" "$1"' _ "$system" "$root" \
@@ -231,6 +233,7 @@ ensure_system() {
   echo "Building this system in the $VM VM; the first build downloads its packages." >&2
   used="$(docker ps -a --filter label=agent.devcontainer.system --format '{{.Label "agent.devcontainer.system"}}')" \
     || { echo "could not list containers; run agent doctor" >&2; return 1; }
+  for name in $used; do keep+=(! -name "${name##*/}"); done
   cache="$(mktemp -d)" || return 1
   # The derivation and its build inputs travel as a binary cache: thousands
   # of small files, which a single export stream's argument list cannot carry.
@@ -238,18 +241,17 @@ ensure_system() {
     tail -n 5 <<<"$err" >&2
     rc=1
   else
-    # shellcheck disable=SC2016,SC2086 # expanded inside the builder; one path per word
+    # shellcheck disable=SC2016 # expanded inside the builder container
     tar -C "$cache" -c . \
       | docker run --rm -i --log-driver none -v agent-nix:/nix "$AGENT_NIX_IMAGE" \
         sh -c 'system="$1" root="$2" drv="$3"; shift 3
           mkdir -p "${root%/*}" /tmp/drv && tar -x -C /tmp/drv || exit 1
-          for old in $(find "${root%/*}" -mindepth 1 -mmin +60); do
-            case " $* " in *" /nix/store/${old##*/} "*) ;; *) rm -f "$old"; stale=1 ;; esac
-          done
-          [ -z "${stale:-}" ] || nix-store --gc >/dev/null 2>&1 || true
+          # Age is read as each root is removed, so one renewed meanwhile stays.
+          stale="$(find "${root%/*}" -mindepth 1 -mmin +60 "$@" -print -delete)"
+          [ -z "$stale" ] || nix-store --gc >/dev/null 2>&1 || true
           nix --extra-experimental-features nix-command copy --no-check-sigs --from file:///tmp/drv "$drv" \
             && nix-store --realise --add-root "$root" "$drv" >/dev/null && test -e "$system/bin/init"' \
-        _ "$system" "$root" "$drv" $used >&2 || rc=$?
+        _ "$system" "$root" "$drv" "${keep[@]}" >&2 || rc=$?
   fi
   rm -rf "$cache"
   ((rc == 0)) || {
@@ -326,7 +328,7 @@ launch() {
   shift 4
   local -a cmd=("$@")
   ((${#cmd[@]})) || cmd=(zsh)
-  local identity listing system drv labels volumes var id="" state="" built="" rc=0
+  local identity listing system drv spec_id labels volumes var id="" state="" built="" built_id="" current=1 rc=0
   local -a hidden=() run_args exec_args forward
 
   [[ "$dir" != *[,\"$'\n']* ]] \
@@ -347,7 +349,7 @@ launch() {
   [[ "$profile" != audit ]] || audit_mounts_ok \
     || { echo "the audit VM's host mounts differ from its managed colima.yaml; stop it with: colima stop --profile audit" >&2; return 1; }
 
-  read -r system drv < <(spec "$profile" '"\(.system) \(.drv)"') && [[ "$system" == /nix/store/* ]] \
+  read -r system drv spec_id < <(spec "$profile" '"\(.system) \(.drv) \(.id)"') && [[ "$system" == /nix/store/* ]] \
     || { echo "no pinned system for the $profile profile" >&2; return 1; }
   # The account label separates the volumes too: their id hashes the labels.
   identity="$(identity_profile "$profile" "$claude_profile")"
@@ -358,26 +360,29 @@ launch() {
 
   listing=$(docker ps -a --filter "label=devcontainer.local_folder=$dir" \
     --filter "label=agent.devcontainer.profile=$identity" \
-    --format '{{.ID}} {{.State}} {{.Label "agent.devcontainer.system"}}') \
+    --format '{{.ID}} {{.State}} {{.Label "agent.devcontainer.spec"}} {{.Label "agent.devcontainer.system"}}') \
     || { echo "could not list containers; run agent doctor" >&2; return 1; }
-  read -r id state built <<<"$listing" || true
-  if [[ "${REBUILD:-0}" != 1 && -n "$id" && "$built" != "$system" ]]; then
-    # Every system update changes the path. A container with agents at work
-    # stays on the system it was created from, which its label keeps rooted.
-    if [[ "$built" == /nix/store/* ]] && agents_running "$id"; then
-      echo "Agents are running in this workspace's container, so it stays on the system it was created from;" \
-        "stop them and launch again to update it." >&2
-      system="$built"
-    else
-      echo "The container's system changed since it was created; replacing it (logins and history are kept, other container changes are not)." >&2
-      REBUILD=1
-    fi
-  fi
+  # A container from before systems has neither label and reads as changed.
+  read -r id state built_id built <<<"$listing" || true
+  [[ -n "$id" && "${REBUILD:-0}" != 1 && "$built_id" == "$spec_id" ]] || current=0
   timing "workspace setup"
 
-  if [[ -z "$id" || "${REBUILD:-0}" == 1 ]]; then
-    # Built before anything is removed, so a failure leaves the old container.
-    ensure_system "$system" "$drv" || return 1
+  # Built before anything is removed, so a failure leaves the old container.
+  ((current)) || ensure_system "$system" "$drv" || return 1
+  if ((!current)) && [[ -n "$id" && "${REBUILD:-0}" != 1 ]] && agents_running "$id"; then
+    # Every system update replaces containers, but not under agents at work:
+    # they keep theirs, on the system it was created from, until they stop.
+    [[ "$built" == /nix/store/* ]] || {
+      echo "Agents are running in this workspace's container, which predates this launcher and cannot be" \
+        "attached; stop them (agent stop), then launch again." >&2
+      return 1
+    }
+    echo "Agents are running in this workspace's container, so it stays on the system it was created from;" \
+      "stop them and launch again to update it." >&2
+    system="$built"
+  elif ((!current)); then
+    [[ -z "$id" || "${REBUILD:-0}" == 1 ]] \
+      || echo "The container's system changed since it was created; replacing it (logins and history are kept, other container changes are not)." >&2
     # Empty: everything a container runs comes from the mounted store.
     docker image inspect agent-base:1 &>/dev/null \
       || tar -c -T /dev/null | docker import - agent-base:1 >/dev/null \
@@ -394,8 +399,8 @@ launch() {
     # The name is the workspace's own, so of two launches racing to create
     # its container Docker lets one win.
     id="$(docker run -d --name "agent-$identity-${volumes:0:12}" "${run_args[@]}" \
-      --label "agent.devcontainer.system=$system" --label "agent.devcontainer.org=$(org_of "$dir")" \
-      --env "TZ=${TZ:-UTC}" agent-base:1)" \
+      --label "agent.devcontainer.spec=$spec_id" --label "agent.devcontainer.system=$system" \
+      --label "agent.devcontainer.org=$(org_of "$dir")" --env "TZ=${TZ:-UTC}" agent-base:1)" \
       || { echo "could not create this workspace's container (Docker's error is above); if another launch just did, run the command again" >&2; return 1; }
   elif [[ "$state" != running ]]; then
     docker start "$id" >/dev/null \

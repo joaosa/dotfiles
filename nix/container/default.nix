@@ -200,19 +200,27 @@ let
   systems = lib.mapAttrs mkSystem profiles;
 
   # What the Mac pins: the system's store path, the derivation that builds
-  # it, and how a container of it is run. Plain strings, so the launcher does
-  # not depend on Linux store paths. `agent` fills in the @NAME@ placeholders;
-  # agent-nix is the VM volume its builder container keeps the store in.
+  # it, how a container of it is run, and an id of all three that a container
+  # is labelled with, so a change to any of them replaces it. Plain strings,
+  # so the launcher does not depend on Linux store paths. `agent` fills in the
+  # @NAME@ placeholders; agent-nix is the VM volume its builder container
+  # keeps the store in.
   pin =
-    profile: system:
+    profile: package:
     let
       settings = profiles.${profile};
-      out = builtins.unsafeDiscardStringContext system.outPath;
+      out = builtins.unsafeDiscardStringContext package.outPath;
       volume = suffix: "devc-@BASENAME@-${profile}-${suffix}-@ID@";
     in
-    {
+    rec {
       system = out;
-      drv = builtins.unsafeDiscardOutputDependency system.drvPath;
+      drv = builtins.unsafeDiscardOutputDependency package.drvPath;
+      id = builtins.hashString "sha256" (
+        builtins.toJSON [
+          system
+          run
+        ]
+      );
       inherit (settings) forward;
       run = [
         "--init"
