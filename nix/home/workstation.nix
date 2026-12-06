@@ -4,7 +4,6 @@
   lib,
   pkgs,
   homeDir,
-  dotfilesPath,
   link,
   ...
 }:
@@ -13,10 +12,8 @@
 # setup. The Linux agent containers import common.nix without this.
 let
   qwen3AsrModel = import ./qwen3-asr.nix { inherit pkgs; };
-  # Same derivation that puts `devc` on PATH; `agent` stages its templates.
-  # Audit runs the Nix-built image; fleet still builds its Dockerfile.
-  images = { inherit ((import ../container { inherit inputs; }).pins) audit; };
-  devc = pkgs.callPackage ../packages/devc.nix { inherit images; };
+  # Same derivation that puts `devc` on PATH; `agent` uses its helpers.
+  devc = pkgs.callPackage ../packages/devc.nix { };
   hostFiles = {
     ".colima/default/colima.yaml" = {
       source = link "config/colima/colima.yaml";
@@ -152,7 +149,9 @@ let
   # which would shadow the C compiler. Kept next to claudeProfileDirs so a
   # profile rename can't leave a stale alias behind.
   agent = pkgs.callPackage ../packages/agent.nix {
-    inherit devc dotfilesPath images;
+    inherit devc;
+    # The system each profile's containers run, built in its VM.
+    systems = (import ../container { inherit inputs; }).pins;
     profiles = claudeProfileKeychainServices;
     defaultProfile = claudeDefaultProfile;
   };

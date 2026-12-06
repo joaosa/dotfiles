@@ -32,7 +32,6 @@ _agent() {
     fleet)
       _arguments \
         '--rebuild[rebuild the container first]' \
-        '--no-update[skip agent updates for this launch]' \
         '(-p --profile)--alt[use the alt Claude profile]' \
         '(--alt -p --profile)'{-p,--profile}"[Claude profile]:profile:($profiles)" \
         '1:org:_agent_orgs' \

@@ -15,12 +15,10 @@ mountType: virtiofs
 mountInotify: true
 
 # Only audit bind sources: no ~/ghq, so a VM escape cannot reach the trusted
-# checkouts. The cache entry holds the staged templates and config copies.
+# checkouts. Everything else a container runs comes from the VM's own store.
 mounts:
   - location: ~/sandbox/audit
     writable: true
-  - location: ~/.cache/agent-devcontainer/audit
-    writable: false
   - location: ~/.claude-shared/skills
     writable: false
 

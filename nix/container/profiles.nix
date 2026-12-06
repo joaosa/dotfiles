@@ -1,5 +1,6 @@
-# Per-profile egress allowlists, baked into each image so the agent cannot
-# change them. Once github.com is admitted the
+# Per-profile container settings. Each profile's system directory bakes them
+# in, so the agent cannot change them; the launcher reads only runArgs and
+# forward. The egress allowlist: once github.com is admitted the
 # firewall cannot stop credentialed exfiltration (an attacker-supplied PAT
 # pushes anywhere), so its guarantee is "no direct-to-attacker traffic";
 # every entry is then a utility-vs-surface call. Fleet carries the agents,
@@ -37,15 +38,44 @@ let
     "data.scryfall.io"
     "cards.scryfall.io"
   ];
+  # Where Colima forwards the host's SSH agent inside its VM.
+  sshSocket = "/run/host-services/ssh-auth.sock";
 in
 {
   # Currently the same list; separate entries so the profiles can diverge.
   audit = {
     domains = fleetDomains;
     githubMeta = false;
+    env = {
+      CLAUDE_BYPASS_PERMISSIONS = "0";
+      AGENT_DISABLE_GIT_SIGNING = "1";
+      UV_NO_CONFIG = "1";
+      UV_PYTHON_DOWNLOADS = "never";
+    };
+    # Read-only files bound over the home: target -> path in this repository.
+    files = { };
+    # Extra `docker run` arguments; the launcher fills in @WORKSPACE@.
+    runArgs = [ "--mount=type=bind,src=@WORKSPACE@/.git,dst=/workspace/.git,readonly" ];
+    # Host variables a session receives; never part of the container itself.
+    forward = [ ];
   };
   fleet = {
     domains = fleetDomains;
     githubMeta = true;
+    env = {
+      AGENT_CLAUDE_MODEL = "fable";
+      CLAUDE_BYPASS_PERMISSIONS = "1";
+      SSH_AUTH_SOCK = sshSocket;
+    };
+    files = {
+      ".ssh/id_ed25519.pub" = "config/git/id_ed25519.pub";
+      ".config/git/allowed_signers" = "config/git/allowed_signers";
+    };
+    runArgs = [ "--mount=type=bind,src=${sshSocket},dst=${sshSocket}" ];
+    forward = [
+      "AGENT_CLAUDE_PROFILE"
+      "CLAUDE_CODE_OAUTH_TOKEN"
+      "CODEX_API_KEY"
+    ];
   };
 }

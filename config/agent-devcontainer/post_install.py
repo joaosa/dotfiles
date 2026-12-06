@@ -212,8 +212,7 @@ node_modules/
         encoding="utf-8",
     )
 
-    # The distribution's path, or wherever the Nix image's profile has it.
-    ssh_keygen = shutil.which("ssh-keygen") or "/usr/bin/ssh-keygen"
+    ssh_keygen = shutil.which("ssh-keygen") or "ssh-keygen"
     local_config = f"""\
 [include]
     path = {host_gitconfig}
@@ -239,6 +238,9 @@ node_modules/
 
 [gpg "ssh"]
     program = {ssh_keygen}
+
+[safe]
+    directory = *
 """
 
     if os.environ.get("AGENT_DISABLE_GIT_SIGNING") == "1":
@@ -264,7 +266,7 @@ node_modules/
 
 
 def setup_rust_default() -> None:
-    """Make the image's linked toolchain rustup's default, where it ships one."""
+    """Make the system's linked toolchain rustup's default, where it ships one."""
     rustup_home = Path.home() / ".rustup"
     if not (rustup_home / "toolchains" / "image").exists():
         return

@@ -140,7 +140,7 @@
             # nor take over the active Docker context.
             audit=${./config/colima/audit.yaml}
             mounts=$(sed -n 's/^[[:space:]]*-[[:space:]]*location:[[:space:]]*//p' "$audit" | LC_ALL=C sort | tr '\n' ' ')
-            if [ "$mounts" != "~/.cache/agent-devcontainer/audit ~/.claude-shared/skills ~/sandbox/audit " ]; then
+            if [ "$mounts" != "~/.claude-shared/skills ~/sandbox/audit " ]; then
               echo "config/colima/audit.yaml mounts changed; review them: $mounts" >&2; exit 1
             fi
             for line in 'forwardAgent: false' 'autoActivate: false'; do
@@ -166,16 +166,9 @@
           # Runs `agent` against stub host tools; ShellCheck covers the script itself.
           agent =
             let
-              images = { inherit (container.pins) audit; };
-              # The files a container binds from the checkout.
-              dotfiles = pkgs.runCommand "agent-test-dotfiles" { } ''
-                mkdir -p $out/config/agents $out/config/git
-                touch $out/config/agents/CLAUDE.md $out/config/git/{gitconfig,allowed_signers,id_ed25519.pub}
-              '';
               agent = pkgs.callPackage ./nix/packages/agent.nix {
-                inherit images;
-                devc = pkgs.callPackage ./nix/packages/devc.nix { inherit images; };
-                dotfilesPath = "${dotfiles}";
+                systems = container.pins;
+                devc = pkgs.callPackage ./nix/packages/devc.nix { };
                 profiles = {
                   main = "svc-main";
                   alt = "svc-alt";
@@ -196,7 +189,7 @@
               ''
                 shellcheck ${./nix/packages/agent-test.sh} ${./config/agent-devcontainer/post-start.sh}
                 zsh -n ${agent}/share/zsh/site-functions/_agent
-                bash ${./nix/packages/agent-test.sh} ${lib.getExe agent} ${./config/agent-devcontainer/post-start.sh} ${dotfiles}
+                bash ${./nix/packages/agent-test.sh} ${lib.getExe agent} ${./config/agent-devcontainer/post-start.sh}
                 touch $out
               '';
         }
@@ -225,9 +218,10 @@
           }
         )
         // {
-          # Built in its VM by `agent`; a Linux CI runner can build it too.
-          # Fleet still builds from the Dockerfile.
-          aarch64-linux.agent-image-audit = container.images.audit;
+          # Built in their VMs by `agent`; a Linux CI runner can build them too.
+          aarch64-linux = lib.mapAttrs' (
+            profile: lib.nameValuePair "agent-system-${profile}"
+          ) container.systems;
         };
 
       formatter = forAllSystems ({ pkgs, ... }: pkgs.nixfmt-tree);

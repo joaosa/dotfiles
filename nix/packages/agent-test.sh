@@ -5,8 +5,7 @@ set -euo pipefail
 
 agent="$1"
 post_start="$2"
-dotfiles="$3"
-devc="$(sed -n 's/^AGENT_DEVC=//p' "$(realpath "$agent")")"
+spec="$(sed -n 's/^AGENT_SPEC=//p' "$(realpath "$agent")")"
 work="$(mktemp -d)"
 export HOME="$work/home" USER=tester
 log="$work/calls.log"
@@ -46,15 +45,13 @@ case "$1" in
     shift 4
     if [[ "$1" == mount && "$profile" == audit ]]; then
       echo "a on $HOME/sandbox/audit type virtiofs (rw,relatime)"
-      echo "b on $HOME/.cache/agent-devcontainer/audit type virtiofs (${AUDIT_CACHE_MODE:-ro},relatime)"
-      echo "c on $HOME/.claude-shared/skills type virtiofs (ro,relatime)"
+      echo "c on $HOME/.claude-shared/skills type virtiofs (${AUDIT_SKILLS_MODE:-ro},relatime)"
       echo "vz-rosetta on /mnt/lima-rosetta type virtiofs (rw,relatime)"
       [[ -z "${AUDIT_EXTRA_MOUNT:-}" ]] || echo "d on $HOME/sandbox type virtiofs (rw,relatime)"
       exit 0
     fi
     # The stub runs probes locally, where every host path exists; the audit VM
     # sees none of the paths it must hide unless AUDIT_LEAK is set.
-    [[ "$1" == sh && -n "${VM_BIND_RC:-}" && "$3" == *"exit 6"* ]] && exit "$VM_BIND_RC"
     [[ "$1" == sh && "$profile" == audit && "$3" != '\''test ! -e "$1"'\'' && -z "${AUDIT_LEAK:-}" ]] && exec "${@:1:6}"
     [[ "$1" == sh && "$3" == '\''test ! -e "$1"'\'' ]] && exit "${VM_HIDES_RC:-0}"
     [[ "$1" == sh ]] && exec "${@//\/run\/host-services\/ssh-auth.sock/}"
@@ -72,44 +69,40 @@ esac'
 stub ssh-add 'echo "ssh-add $*" >>"$LOG"; [[ "$1" == -l ]] && echo "256 SHA256:fp key (ED25519)"; exit 0'
 stub ssh-keygen 'echo "256 SHA256:fp key (ED25519)"'
 stub security 'echo "security $*" >>"$LOG"; [[ "$*" == *codex* ]] && exit 44; echo "token-for-${*: -2:1}-padded-to-twenty-chars"'
-stub devcontainer 'echo "devcontainer $* | token=${CLAUDE_CODE_OAUTH_TOKEN:-none} dotfiles=${DOTFILES_PATH:-} org=${AGENT_ORG:-} devc=${AGENT_DEVC:-} skip_update=${AGENT_SKIP_UPDATE:-0} host=${DOCKER_HOST:-} ctx=${DOCKER_CONTEXT:-}" >>"$LOG"
-if [[ "$1" == exec ]]; then
-  printf "%s\0" "$@" >"$EXEC_LOG"
-  exit "${EXEC_RC:-0}"
-fi
-[[ "$1" != up || -n "${UP_NO_ID:-}" ]] || echo "{\"outcome\":\"success\",\"containerId\":\"cid123\"}"
-exit 0'
-stub docker 'echo "docker $* | host=${DOCKER_HOST:-} ctx=${DOCKER_CONTEXT:-}" >>"$LOG"
+# The log line carries what a session would receive from the launcher.
+stub docker 'echo "docker $* | token=${CLAUDE_CODE_OAUTH_TOKEN:-none} account=${AGENT_CLAUDE_PROFILE:-none} host=${DOCKER_HOST:-} ctx=${DOCKER_CONTEXT:-}" >>"$LOG"
 [[ -n "${DOCKER_DOWN:-}" && "${DOCKER_HOST:-}" == *"/$DOCKER_DOWN/"* ]] && exit 1
 case "$1" in
   info) exit "${DOCKER_INFO_RC:-0}" ;;
   stop) exit "${DOCKER_STOP_RC:-0}" ;;
+  start) exit "${DOCKER_START_RC:-0}" ;;
+  rm) exit "${DOCKER_RM_RC:-0}" ;;
   ps)
     [[ "${DOCKER_PS_RC:-0}" == 0 ]] || exit "$DOCKER_PS_RC"
     [[ -z "${DOCKER_PS:-}" ]] && exit 0
     if [[ "$*" == *-aq* ]]; then echo "$DOCKER_PS"
-    elif [[ "$*" == *agent.devcontainer.devc* ]]; then echo "$DOCKER_PS ${DOCKER_DEVC:-}"
+    elif [[ "$*" == *"{{.State}}"* ]]; then echo "$DOCKER_PS ${DOCKER_STATE:-running} ${DOCKER_SYSTEM:-}"
+    elif [[ "$*" == *agent.devcontainer.system* ]]; then echo "${DOCKER_SYSTEM:-}"
     else echo table; fi ;;
   top) echo "${DOCKER_TOP:-zsh}" ;;
-  inspect)
-    [[ -z "${CONTAINER_GONE:-}" ]] || { echo "Error: No such object: cid123" >&2; exit 1; }
-    [[ -z "${INSPECT_ERROR:-}" ]] || { echo "Cannot connect to the Docker daemon" >&2; exit 1; }
-    echo "${CONTAINER_RUNNING:-true}" ;;
-  # The pinned image exists once a build has loaded it.
-  image)
-    case "$2" in
-      ls) printf "%s\n" agent-audit:superseded "${KEEP_REF:-}" ;;
-      rm) ;;
-      *) [[ -e "$HOME/.image-loaded" ]] ;;
-    esac ;;
+  image) exit "${BASE_IMAGE_RC:-0}" ;;
+  import) cat >/dev/null ;;
+  exec)
+    printf "%s\0" "$@" >"$EXEC_LOG"
+    exit "${EXEC_RC:-0}" ;;
   run)
-    if [[ " $* " == *" df "* ]]; then
-      printf "%s\n" "Filesystem 1024-blocks Used Available Capacity Mounted" "/dev/vdb1 1 1 ${VM_FREE_KB:-99999999} 1% /nix"
-      exit 0
-    fi
-    cat >/dev/null; exit "${IMAGE_BUILD_RC:-0}" ;;
-  create) [[ -z "${IMAGE_UNPACK_FAIL:-}" ]] && echo probe ;;
-  load) cat >/dev/null; [[ -n "${IMAGE_LOAD_NOOP:-}" ]] || touch "$HOME/.image-loaded" ;;
+    # Creating a container, building a system, or asking whether the store
+    # holds one: it does once a build has run.
+    if [[ "$2" == -d ]]; then
+      [[ "${DOCKER_RUN_RC:-0}" == 0 ]] || exit "$DOCKER_RUN_RC"
+      echo newcid
+    elif [[ " $* " == *" -i "* ]]; then
+      cat >/dev/null
+      [[ "${SYSTEM_BUILD_RC:-0}" == 0 ]] || exit "$SYSTEM_BUILD_RC"
+      touch "$HOME/.system-built"
+    else
+      [[ -e "$HOME/.system-built" ]]
+    fi ;;
 esac'
 stub nix 'echo "nix $*" >>"$LOG"; exit "${NIX_COPY_RC:-0}"'
 export PATH="$stubs:$PATH" LOG="$log" EXEC_LOG="$exec_log"
@@ -118,6 +111,17 @@ fails=0
 fail() {
   echo "FAIL: $*" >&2
   fails=$((fails + 1))
+}
+# The session's command line: everything after the system's session script.
+session_is() {
+  local -a args
+  local i
+  mapfile -d '' -t args < "$exec_log"
+  for i in "${!args[@]}"; do
+    [[ "${args[$i]}" != */bin/session ]] || break
+  done
+  [[ "${args[*]:i+1}" == "$*" && $((${#args[@]} - i - 1)) == "$#" ]] \
+    || fail "session command differs: ${args[*]:i+1} (want: $*)"
 }
 # expect <want-rc> <output-substring> -- <agent args...>; runs in $CWD.
 expect() {
@@ -190,14 +194,7 @@ expect 1 "usage: agent --help" -- --help extra
 
 # All required host tools are checked before starting the VM or loading keys.
 # A restricted PATH prevents an installed host tool from masking a missing stub.
-for tool in devcontainer colima docker ssh-add nix; do
-  if [[ "$tool" == nix ]]; then
-    mv "$stubs/$tool" "$stubs/$tool.disabled"
-    PATH="$stubs" expect 1 "required command not found on PATH: $tool" -- audit "$audited"
-    [[ ! -s "$log" ]] || fail "missing $tool allowed audit side effects"
-    mv "$stubs/$tool.disabled" "$stubs/$tool"
-    continue
-  fi
+for tool in colima docker nix ssh-add; do
   mv "$stubs/$tool" "$stubs/$tool.disabled"
   PATH="$stubs" expect 1 "required command not found on PATH: $tool" -- fleet acme
   [[ ! -s "$log" ]] || fail "missing $tool allowed fleet side effects"
@@ -214,237 +211,204 @@ for tool in devcontainer colima docker ssh-add nix; do
   mv "$stubs/$tool.disabled" "$stubs/$tool"
 done
 
+# Each profile's pinned system, and the derivation that builds it.
+fleet_system="$(jq -r .fleet.system "$spec")"
+audit_system="$(jq -r .audit.system "$spec")"
+audit_drv="$(jq -r .audit.drv "$spec")"
+[[ "$fleet_system" == /nix/store/*-agent-system-fleet && "$audit_system" == /nix/store/*-agent-system-audit \
+  && "$audit_drv" == /nix/store/*.drv ]] || fail "no pinned systems: $fleet_system $audit_system $audit_drv"
+# Both profiles keep the shared hardening; only fleet is given credentials
+# and the SSH agent, and only audit hides .git from writes.
+for profile in fleet audit; do
+  jq -e --arg p "$profile" '.[$p] as $s | $s.run as $run
+    | ($run | index("--cap-drop=ALL")) != null
+    and ($run | index("--security-opt=no-new-privileges")) != null
+    and ($run | index("--user=0:0")) != null
+    and ($run | index("--entrypoint=" + $s.system + "/bin/init")) != null
+    and ($run | index("--mount=type=volume,src=agent-nix,dst=/nix/store,volume-subpath=store,readonly")) != null
+    and ($run | index("--mount=type=volume,src=devc-@BASENAME@-" + $p + "-bashhistory-@ID@,dst=/commandhistory")) != null
+    and ($run | any(contains("-" + $p + "-claude-@ID@,dst=/home/vscode/.claude")))
+    and ($run | any(endswith("/files/.claude/CLAUDE.md,readonly")))
+    and ($run | any(contains("--privileged") or contains("SYS_ADMIN") or contains("unconfined")) | not)
+    and ($run | any(contains("dst=/workspace/.git,readonly"))) == ($p == "audit")
+    and ($run | any(contains("ssh-auth.sock"))) == ($p == "fleet")
+    and ($run | any(endswith("/files/.ssh/id_ed25519.pub,readonly"))) == ($p == "fleet")
+    and ($s.forward == if $p == "fleet" then ["AGENT_CLAUDE_PROFILE", "CLAUDE_CODE_OAUTH_TOKEN", "CODEX_API_KEY"] else [] end)
+  ' "$spec" >/dev/null || fail "$profile lost a shared or profile-specific setting"
+done
+
 # Help belonging to the launched command passes through the -- separator.
 expect 0 "" -- fleet acme -- codex --help
-exec_ends_with agent.devcontainer.profile=fleet codex --help
+session_is codex --help
 expect 0 "" -- audit "$audited" -- claude --help
-exec_ends_with /usr/local/bin/wait-ready.sh claude --help
+session_is claude --help
 
-# Fleet launch, explicit and inferred org, custom command.
-expect 0 "" -- fleet acme
-called "devcontainer up --workspace-folder $org"
-called "--id-label agent.devcontainer.profile=fleet | token=token-for-svc-main"
-called "dotfiles=$dotfiles org=acme devc=$devc"
-called "agent.devcontainer.profile=fleet zsh |"
+# Fleet launch, explicit and inferred org, custom command. With no container
+# and no system in the VM's store, the pinned derivation is built there first.
+rm -f "$HOME/.system-built"
+expect 0 "Building this system in the default VM" -- fleet acme
+called "nix --extra-experimental-features nix-command copy --to file://"
+called "docker run --rm -i --log-driver none -v agent-nix:/nix nixos/nix@sha256:"
+called "docker run -d --name agent-fleet-"
+called "--label=devcontainer.local_folder=$org --label=agent.devcontainer.profile=fleet --label agent.devcontainer.system=$fleet_system --label agent.devcontainer.org=acme"
+called "--mount=type=bind,src=$org,dst=/workspace"
+called "--mount=type=bind,src=$HOME/.claude-shared/skills,dst=/home/vscode/.claude/skills,readonly"
+# The volumes keep the names the Dev Container CLI gave them.
+called "src=devc-acme-fleet-claude-$(printf '%s' "{\"agent.devcontainer.profile\":\"fleet\",\"devcontainer.local_folder\":\"$org\"}" | sha256sum | python3 -c 'import sys
+n, s = int(sys.stdin.read().split()[0], 16), ""
+while n:
+    n, r = divmod(n, 32)
+    s = "0123456789abcdefghijklmnopqrstuv"[r] + s
+print(s.rjust(52, "0"))'),dst=/home/vscode/.claude"
+# Credentials reach the session, by name only, and never the container.
+called "docker exec --interactive --user 1000:1000 --workdir /workspace --env TERM --env COLORTERM --env AGENT_TIMING --env AGENT_CLAUDE_PROFILE --env CLAUDE_CODE_OAUTH_TOKEN --env CODEX_API_KEY newcid $fleet_system/bin/session zsh | token=token-for-svc-main-padded-to-twenty-chars account=main"
+if grep -F "docker run -d" "$log" | grep -qv "token=none"; then fail "a credential was in a container's environment"; fi
 not_called "colima start"
 not_called "colima status"
-not_called "--remove-existing-container"
+not_called "docker rm"
+not_called "claude-profile="
 # Fleet is pinned to the default VM whatever the ambient Docker settings say.
-called "docker info | $default_host ctx="
-called "skip_update=0 $default_host ctx="
+called "docker info | token=none account=none $default_host ctx="
 not_called "$audit_host"
 DOCKER_HOST=unix:///elsewhere DOCKER_CONTEXT=colima-audit expect 0 "" -- fleet acme
 not_called "elsewhere"
 not_called "ctx=colima-audit"
-not_called "claude-profile="
-[[ -f "$HOME/.cache/agent-devcontainer/fleet/devcontainer.json" ]] || fail "fleet config not staged"
-# Both profiles keep the shared hardening; only fleet gets credentials.
-for profile in fleet audit; do
-  jq -e --arg p "$profile" '
-    (.runArgs | index("--cap-drop=ALL")) != null
-    and .containerEnv.AGENT_ENABLE_FIREWALL == "1"
-    and (.mounts | any(contains("-" + $p + "-claude-")))
-    and (.mounts | index("source=devc-${localWorkspaceFolderBasename}-" + $p + "-bashhistory-${devcontainerId},target=/commandhistory,type=volume")) != null
-    and (.mounts | any(contains("/workspace/.git,type=bind,readonly"))) == ($p == "audit")
-    and (.mounts | any(contains("ssh-auth.sock"))) == ($p == "fleet")
-    and ((.mounts | index("source=/run/host-services/ssh-auth.sock,target=/run/host-services/ssh-auth.sock,type=bind")) != null) == ($p == "fleet")
-    and (.containerEnv.CLAUDE_BYPASS_PERMISSIONS == "1") == ($p == "fleet")
-    and (.containerEnv.SSH_AUTH_SOCK == "/run/host-services/ssh-auth.sock") == ($p == "fleet")
-    and (.userEnvProbe == "none") == ($p == "audit")
-    and (.remoteEnv.CLAUDE_CODE_OAUTH_TOKEN == "${localEnv:CLAUDE_CODE_OAUTH_TOKEN:}") == ($p == "fleet")
-    and (.remoteEnv.CODEX_API_KEY == "${localEnv:CODEX_API_KEY:}") == ($p == "fleet")
-  ' "$HOME/.cache/agent-devcontainer/$profile/devcontainer.json" >/dev/null ||
-    fail "$profile config lost a shared or profile-specific setting"
-done
+# The store holds the system now, so nothing is built.
+not_called "nix --extra"
+not_called "docker run --rm -i"
 
 CWD="$org/repo/sub" expect 0 "" -- fleet --alt -- claude --resume
-called "devcontainer up --workspace-folder $org"
-called "--id-label agent.devcontainer.profile=fleet-alt --id-label agent.devcontainer.claude-profile=alt"
-called "claude --resume | token=token-for-svc-alt"
-exec_ends_with sh -c 'cd -- "$1" && shift && exec "$@"' agent-shell /workspace/repo/sub claude --resume
+called "--label=agent.devcontainer.profile=fleet-alt --label=agent.devcontainer.claude-profile=alt"
+called "docker run -d --name agent-fleet-alt-"
+called "--workdir /workspace/repo/sub "
+called "session claude --resume | token=token-for-svc-alt-padded-to-twenty-chars account=alt"
+session_is claude --resume
 
-# Default shells preserve the directory too; the org root needs no wrapper.
+# Default shells preserve the directory too.
 CWD="$org/repo" expect 0 "" -- fleet
-exec_ends_with sh -c 'cd -- "$1" && shift && exec "$@"' agent-shell /workspace/repo zsh
+called "--workdir /workspace/repo "
+session_is zsh
 CWD="$org" expect 0 "" -- fleet
-exec_ends_with agent.devcontainer.profile=fleet zsh
+called "--workdir /workspace "
 
 # Explicitly selecting an org preserves context only when inside that org.
 mkdir -p "$HOME/ghq/github.com/acme-other/repo"
 CWD="$HOME/ghq/github.com/acme-other/repo" expect 0 "" -- fleet acme -- codex
-exec_ends_with agent.devcontainer.profile=fleet codex
+called "--workdir /workspace "
+session_is codex
 
 # Quoted paths, prompts and empty arguments are passed literally.
 special='repo with spaces; $HOME'
 mkdir -p "$org/$special"
 prompt='keep $(touch unwanted) and "quotes" literal'
 CWD="$org/$special" expect 0 "" -- fleet acme -- codex "$prompt" ''
-exec_ends_with sh -c 'cd -- "$1" && shift && exec "$@"' agent-shell "/workspace/$special" codex "$prompt" ''
+exec_ends_with --workdir "/workspace/$special" --env TERM --env COLORTERM --env AGENT_TIMING \
+  --env AGENT_CLAUDE_PROFILE --env CLAUDE_CODE_OAUTH_TOKEN --env CODEX_API_KEY \
+  newcid "$fleet_system/bin/session" codex "$prompt" ''
+expect 1 "workspace path has a character Docker's mount syntax cannot carry" -- audit "$(mkdir -p "$HOME/sandbox/audit/a,b/.git" && echo "$HOME/sandbox/audit/a,b")"
+not_called "docker run"
 
-# Execute the emitted wrapper locally with a mapped directory: it changes cwd,
-# preserves argument boundaries and propagates the command's exit status.
-mapfile -d '' -t exec_args < "$exec_log"
-wrapper="${exec_args[${#exec_args[@]} - 6]}"
-rc=0
-result=$(sh -c "$wrapper" agent-shell "$org/$special" bash -c 'pwd -P; printf "<%s>\n" "$@"; exit 7' _ "$prompt" '') || rc=$?
-[[ "$rc" == 7 && "$result" == "$(cd "$org/$special" && pwd -P)"$'\n'"<$prompt>"$'\n<>' ]] \
-  || fail "directory wrapper changed arguments or exit status"
-
-expect 0 "" -- fleet acme --rebuild
-called "--remove-existing-container"
-LC_NUMERIC=de_DE.UTF-8 AGENT_TIMING=1 expect 0 "[agent timing] VM readiness:" -- fleet acme --no-update
-called "skip_update=1"
+LC_NUMERIC=de_DE.UTF-8 AGENT_TIMING=1 expect 0 "[agent timing] VM readiness:" -- fleet acme
 has "[agent timing] workspace setup:"
 has "[agent timing] container startup:"
 [[ "$out" != *"token-for-"* ]] || fail "timing output exposed a credential"
-AGENT_SKIP_UPDATE=1 expect 0 "" -- fleet acme
-called "skip_update=0"
 
 EXEC_RC=7 expect 7 "" -- fleet acme
 
-# Stale detection: rebuild when the container's template label differs.
-fleet_template="$(<"$devc/share/agent-devcontainer/fleet.fingerprint")"
-DOCKER_PS=c1 DOCKER_DEVC="$fleet_template" CWD="$org" expect 0 "" -- fleet -p alt
-not_called "--remove-existing-container"
-DOCKER_PS=c1 DOCKER_DEVC=/nix/store/old-devc expect 0 "templates changed" -- fleet acme
-called "--remove-existing-container"
-DOCKER_PS=c1 expect 0 "templates changed" -- fleet acme
-called "$dotfiles/config/git/id_ed25519.pub"
-# A bound file the VM cannot read stops a rebuild with the container intact.
-DOCKER_PS=c1 VM_BIND_RC=6 expect 1 "cannot read a file the container binds" -- fleet acme
-not_called "devcontainer up"
-DOCKER_PS=c1 DOCKER_DEVC="$fleet_template" VM_BIND_RC=6 expect 1 "the existing container is kept" -- fleet --rebuild acme
-not_called "devcontainer up"
-# Nothing is checked, or lost, when there is no container to replace.
-VM_BIND_RC=6 expect 0 "" -- fleet acme
+# An existing container on the pinned system is reused; a stopped one started.
+DOCKER_PS=c1 DOCKER_SYSTEM="$fleet_system" CWD="$org" expect 0 "" -- fleet -p alt
+not_called "docker run"
+not_called "docker rm"
+not_called "docker start"
+called "c1 $fleet_system/bin/session zsh"
+DOCKER_PS=c1 DOCKER_STATE=exited DOCKER_SYSTEM="$fleet_system" expect 0 "" -- fleet acme
+called "docker start c1"
+not_called "docker run"
+DOCKER_PS=c1 DOCKER_STATE=exited DOCKER_SYSTEM="$fleet_system" DOCKER_START_RC=1 expect 1 "could not start this workspace's container" -- fleet acme
+not_called "docker exec"
+# --rebuild and a system change both replace it, once the new system is there.
+DOCKER_PS=c1 DOCKER_SYSTEM="$fleet_system" expect 0 "" -- fleet acme --rebuild
+called "docker rm -f c1"
+called "docker run -d"
+DOCKER_PS=c1 DOCKER_SYSTEM=/nix/store/old-agent-system-fleet expect 0 "system changed since it was created; replacing it" -- fleet acme
+called "docker rm -f c1"
+called "newcid $fleet_system/bin/session zsh"
+# A container from before systems carries no label: it cannot be attached.
+DOCKER_PS=c1 DOCKER_TOP="node /usr/local/bin/claude" expect 0 "system changed since it was created; replacing it" -- fleet acme
+called "docker rm -f c1"
+# Agents at work keep their container, and its own system serves the session.
+DOCKER_PS=c1 DOCKER_SYSTEM=/nix/store/old-agent-system-fleet DOCKER_TOP="/nix/store/x-claude/bin/claude --resume" \
+  expect 0 "it stays on the system it was created from" -- fleet acme
+not_called "docker rm"
+not_called "docker run"
+called "c1 /nix/store/old-agent-system-fleet/bin/session zsh"
+DOCKER_PS=c1 DOCKER_SYSTEM=/nix/store/old-agent-system-fleet DOCKER_TOP="/nix/store/x-claude/bin/claude --resume" \
+  expect 0 "" -- fleet acme --rebuild
+called "docker rm -f c1"
+# Nothing is removed unless its replacement can be built and created.
+rm -f "$HOME/.system-built"
+DOCKER_PS=c1 SYSTEM_BUILD_RC=1 expect 1 "could not build this system in the default VM" -- fleet acme
+not_called "docker rm"
+not_called "docker exec"
+DOCKER_PS=c1 NIX_COPY_RC=1 expect 1 "could not build this system in the default VM" -- fleet acme
+not_called "docker run --rm -i"
+not_called "docker rm"
+# A build keeps the systems containers were created from.
+DOCKER_PS=c1 DOCKER_SYSTEM=/nix/store/old-agent-system-fleet expect 0 "" -- fleet acme
+called "$fleet_system /nix/var/nix/gcroots/agent/${fleet_system##*/} /nix/store/"
+called ".drv /nix/store/old-agent-system-fleet | token=none"
+DOCKER_PS=c1 DOCKER_SYSTEM="$fleet_system" DOCKER_RM_RC=1 expect 1 "could not remove this workspace's old container" -- fleet acme --rebuild
+not_called "docker run -d"
+DOCKER_RUN_RC=125 expect 1 "could not create this workspace's container" -- fleet acme
+not_called "docker exec"
+BASE_IMAGE_RC=1 expect 0 "" -- fleet acme
+called "docker import - agent-base:1"
 
 # Agents left running after the shell exits.
-DOCKER_PS=c1 DOCKER_DEVC="$fleet_template" DOCKER_TOP="node /usr/local/bin/claude" expect 0 "agent stop acme" -- fleet acme
-DOCKER_PS=c1 DOCKER_DEVC="$fleet_template" DOCKER_TOP="zsh" expect 0 "" -- fleet acme
+DOCKER_PS=c1 DOCKER_SYSTEM="$fleet_system" DOCKER_TOP="node /usr/local/bin/claude" expect 0 "agent stop acme" -- fleet acme
+DOCKER_PS=c1 DOCKER_SYSTEM="$fleet_system" DOCKER_TOP="zsh" expect 0 "" -- fleet acme
 [[ "$out" != *"agent stop"* ]] || fail "warned about agents with none running"
 
 # Audit: no credentials or agent forwarding; defaults to the current directory.
-CWD="$audited" expect 0 "" -- audit
-called "devcontainer up --workspace-folder $audited"
-called "/usr/local/bin/wait-ready.sh zsh | token=none dotfiles=$HOME/.cache/agent-devcontainer/audit/dotfiles org= "
-# Audit attaches to the container its own launch created, never by label.
-called "devcontainer exec --container-id cid123 "
-not_called "security"
+rm -f "$HOME/.system-built"
+CLAUDE_CODE_OAUTH_TOKEN=inherited CODEX_API_KEY=inherited CWD="$audited" expect 0 "Building this system in the audit VM" -- audit
+called "compression=none $audit_drv"
+called "--label=devcontainer.local_folder=$audited --label=agent.devcontainer.profile=audit --label agent.devcontainer.system=$audit_system --label agent.devcontainer.org= "
+called "--mount=type=bind,src=$audited/.git,dst=/workspace/.git,readonly"
+called "docker exec --interactive --user 1000:1000 --workdir /workspace --env TERM --env COLORTERM --env AGENT_TIMING newcid $audit_system/bin/session zsh | token=none account=none"
+if grep -F "docker run -d" "$log" | grep -q "ssh-auth.sock"; then fail "audit was given the SSH agent"; fi
+not_called "security find"
 not_called "ssh-add"
 # Its own VM: started without the SSH agent or the active context, and every
-# docker and devcontainer call addressed to it, never to the fleet VM.
+# docker call addressed to it, never to the fleet VM.
 called "colima start --profile audit --activate=false --ssh-agent=false"
 not_called "colima start --ssh-agent"
 called "colima ssh --profile audit -- sh -c"
-called "docker info | $audit_host ctx="
-called "skip_update=0 $audit_host ctx="
+called "docker info | token=inherited account=none $audit_host ctx="
 not_called "$default_host"
-CWD="$audited" UP_NO_ID=1 expect 1 "devcontainer up did not report its container" -- audit
-not_called "devcontainer exec"
-CWD="$audited" CONTAINER_GONE=1 expect 1 "another launch replaced this workspace's container" -- audit
-not_called "devcontainer exec"
-CWD="$audited" CONTAINER_RUNNING=false expect 1 "container stopped before it could be attached" -- audit
-not_called "devcontainer exec"
-CWD="$audited" INSPECT_ERROR=1 expect 1 "could not inspect this launch's container: Cannot connect" -- audit
-not_called "devcontainer exec"
-for file in config/git/gitconfig config/agents/CLAUDE.md; do
-  [[ -s "$HOME/.cache/agent-devcontainer/audit/dotfiles/$file" ]] || fail "audit copy not staged: $file"
-done
-# Relaunching must not replace files a running container has bound.
-staged="$HOME/.cache/agent-devcontainer/audit/dotfiles/config/git/gitconfig"
-inode="$(stat -c %i "$staged")"
 AUDIT_VM_STATUS=Running DOCKER_HOST=unix:///elsewhere DOCKER_CONTEXT=colima expect 0 "" -- audit "$audited" -- codex
-[[ "$(stat -c %i "$staged")" == "$inode" ]] || fail "restaging replaced an unchanged bind source"
-called "wait-ready.sh codex | token=none"
+session_is codex
 not_called "colima start"
 not_called "elsewhere"
 not_called "ctx=colima"
 not_called "$default_host"
-# Audit runs a pinned image: a VM without it builds the pinned derivation in a
-# Nix container there, and a VM that has it builds nothing.
-image_ref="$(sed -n 's/^declare -A AGENT_IMAGE_REF=(\[audit\]=\(.*\))$/\1/p' "$(realpath "$agent")")"
-image_drv="$(sed -n 's/^declare -A AGENT_IMAGE_DRV=(\[audit\]=\(.*\))$/\1/p' "$(realpath "$agent")")"
-[[ "$image_ref" == agent-audit:* && "$image_drv" == /nix/store/*.drv ]] || fail "no pinned audit image: $image_ref $image_drv"
-grep -qF "\"image\": \"$image_ref\"" "$devc/share/agent-devcontainer/audit.devcontainer.json" \
-  || fail "audit devcontainer.json does not run the pinned image"
-if grep -qE '"(build|features)"' "$devc/share/agent-devcontainer/audit.devcontainer.json"; then
-  fail "audit devcontainer.json still builds an image"
-fi
-rm -f "$HOME/.image-loaded"
-export KEEP_REF="$image_ref"
-AUDIT_VM_STATUS=Running expect 0 "Building the audit image in the audit VM" -- audit "$audited"
-called "nix --extra-experimental-features nix-command copy --to file://"
-called "compression=none $image_drv"
-called "docker run --rm -i --log-driver none -v agent-nix:/nix nixos/nix@sha256:"
-called "docker load | $audit_host"
-called "docker image rm agent-audit:superseded"
-not_called "docker image rm $image_ref"
-called "devcontainer up"
-called "docker rm probe"
-AUDIT_VM_STATUS=Running expect 0 "" -- audit "$audited"
-not_called "docker run"
-# The launch lock is the kernel's: a second launch waits while one holds it,
-# and a holder that dies releases it.
-exec 8>"$HOME/.cache/agent-devcontainer/audit.flock"
-python3 -c 'import fcntl; fcntl.flock(8, fcntl.LOCK_EX)'
-: >"$log"
-(cd "$work" && AUDIT_VM_STATUS=Running "$agent" audit "$audited" >"$work/waiting.out" 2>&1) &
-waiter=$!
-# Released only once the second launch is seen waiting, however slow the runner.
-for _ in $(seq 300); do
-  grep -q "Waiting for another agent audit launch" "$work/waiting.out" && break
-  sleep 0.1
-done
-grep -q "Waiting for another agent audit launch" "$work/waiting.out" || fail "second launch did not wait for the lock"
-not_called "devcontainer up"
-python3 -c 'import fcntl; fcntl.flock(8, fcntl.LOCK_UN)'
-wait "$waiter" || fail "launch failed after the lock was released: $(cat "$work/waiting.out")"
-called "devcontainer up"
-exec 8>&-
-ln -sfn /dev/null "$HOME/.cache/agent-devcontainer/audit.flock"
-AUDIT_VM_STATUS=Running expect 1 "refusing symlinked lock file" -- audit "$audited"
-rm -f "$HOME/.cache/agent-devcontainer/audit.flock"
-not_called "nix "
-rm -f "$HOME/.image-loaded"
-AUDIT_VM_STATUS=Running IMAGE_BUILD_RC=1 expect 1 "could not build the audit image" -- audit "$audited"
-not_called "devcontainer up"
-rm -f "$HOME/.image-loaded"
-AUDIT_VM_STATUS=Running IMAGE_UNPACK_FAIL=1 expect 1 "cannot start a container in the audit VM" -- audit "$audited"
-not_called "docker image rm $image_ref"
-not_called "devcontainer up"
-rm -f "$HOME/.image-loaded"
-AUDIT_VM_STATUS=Running NIX_COPY_RC=1 expect 1 "could not build the audit image" -- audit "$audited"
-not_called "docker load"
-rm -f "$HOME/.image-loaded"
-AUDIT_VM_STATUS=Running VM_FREE_KB=10485760 expect 1 "the audit VM has 10 GiB free and the audit image build needs 30" -- audit "$audited"
-called "nix-store --gc"
-not_called "nix --extra-experimental-features"
-rm -f "$HOME/.image-loaded"
-AUDIT_VM_STATUS=Running VM_FREE_KB=unreadable expect 1 "could not read the audit VM's free disk" -- audit "$audited"
-not_called "nix --extra-experimental-features"
-not_called "devcontainer up"
-rm -f "$HOME/.image-loaded"
-AUDIT_VM_STATUS=Running IMAGE_LOAD_NOOP=1 expect 1 "did not produce $image_ref" -- audit "$audited"
-not_called "devcontainer up"
-# Fleet still builds its Dockerfile.
-expect 0 "" -- fleet acme
-not_called "docker run"
+not_called "nix --extra"
 AUDIT_VM_STATUS=Stopped COLIMA_START_RC=1 expect 1 "could not start the audit Colima VM" -- audit "$audited"
-not_called "devcontainer up"
+not_called "docker run"
 # A VM that shares trusted paths, or one with no managed config, is refused.
 AUDIT_VM_STATUS=Running AUDIT_LEAK=1 expect 1 "the audit VM can see trusted checkouts" -- audit "$audited"
-not_called "devcontainer up"
+not_called "docker run"
 # So is one whose host mounts are wider, or more writable, than the allowlist.
 AUDIT_VM_STATUS=Running AUDIT_EXTRA_MOUNT=1 expect 1 "host mounts differ from its managed colima.yaml" -- audit "$audited"
-not_called "devcontainer up"
-AUDIT_VM_STATUS=Running AUDIT_CACHE_MODE=rw expect 1 "host mounts differ from its managed colima.yaml" -- audit "$audited"
-not_called "devcontainer up"
+not_called "docker run"
+AUDIT_VM_STATUS=Running AUDIT_SKILLS_MODE=rw expect 1 "host mounts differ from its managed colima.yaml" -- audit "$audited"
+not_called "docker run"
 AUDIT_VM_STATUS=Running COLIMA_SSH_RC=255 expect 1 "" -- audit "$audited"
-not_called "devcontainer up"
+not_called "docker run"
 rm "$HOME/.colima/audit/colima.yaml"
 expect 1 "audit colima config missing" -- audit "$audited"
 not_called "colima start"
-not_called "devcontainer up"
+not_called "docker run"
 touch "$HOME/.colima/audit/colima.yaml"
 
 # Trust, ls and stop.
@@ -477,16 +441,16 @@ called "docker stop c1 c2"
 not_called "$audit_host"
 # --all reaches a running audit VM; an org only has fleet containers.
 DOCKER_PS=c1 AUDIT_VM_STATUS=Running expect 0 "stopped 2" -- stop --all
-called "docker stop c1 | $audit_host"
+called "docker stop c1 | token=none account=none $audit_host"
 DOCKER_PS=c1 AUDIT_VM_STATUS=Running expect 0 "stopped 1" -- stop acme
 not_called "$audit_host"
 DOCKER_PS=c1 VM_STATUS=Stopped AUDIT_VM_STATUS=Running expect 0 "stopped 1" -- stop --all
-called "docker stop c1 | $audit_host"
+called "docker stop c1 | token=none account=none $audit_host"
 not_called "$default_host"
 DOCKER_PS=c1 COLIMA_LIST_RC=1 expect 1 "could not query the default Colima VM" -- stop --all
 not_called "docker stop"
 DOCKER_PS=c1 AUDIT_VM_STATUS=Running DOCKER_DOWN=default expect 1 "could not list containers in the default VM" -- stop --all
-called "docker stop c1 | $audit_host"
+called "docker stop c1 | token=none account=none $audit_host"
 has "stopped 1"
 expect 0 "no agent containers" -- stop acme
 
@@ -496,12 +460,12 @@ not_called "docker stop"
 [[ "$out" != *"no agent containers"* ]] || fail "Docker failure reported as empty list"
 DOCKER_PS_RC=1 expect 1 "could not list containers" -- ls
 DOCKER_PS_RC=1 expect 1 "could not list containers" -- fleet acme
-not_called "devcontainer up"
+not_called "docker run"
 DOCKER_PS=c1 DOCKER_STOP_RC=1 expect 1 "could not stop containers" -- stop acme
 DOCKER_INFO_RC=1 expect 1 "Docker daemon unreachable" -- fleet acme
 not_called "ssh-add"
 not_called "security"
-not_called "devcontainer up"
+not_called "docker run"
 VM_STATUS=Stopped OTHER_VM_STATUS=Running COLIMA_START_RC=1 expect 1 "could not start Colima" -- fleet acme
 not_called "docker info"
 
