@@ -115,11 +115,13 @@ Project-local Rust CLIs are intentionally managed by their own dev symlink flow
 rather than Cargo's install registry or this flake. Those symlinks live in
 `~/.cargo/bin` and point at the relevant workspace `target` directory.
 
-### Claude Code and Codex devcontainers
+### Claude Code and Codex containers
 
-The pinned Trail of Bits `devc` CLI is paired with repo-owned templates under
-[`config/agent-devcontainer`](./config/agent-devcontainer). The image contains
-both Claude Code and Codex, and `agent` is the single entry point:
+Hardened containers for both agents, grown out of Trail of Bits'
+`claude-code-devcontainer`: Nix builds what they run
+([`nix/container`](./nix/container)) around the scripts in
+[`config/agent-devcontainer`](./config/agent-devcontainer), and `agent` is the
+single entry point:
 
 ```bash
 agent fleet [<org>]              # trusted org, main Claude account
@@ -163,38 +165,35 @@ On the host, use `ccm --resume`, `cca --resume`, or `codex resume` from the
 repository. Host and container histories are separate; resume in the environment
 where you started the session.
 
-For a quick launch without the daily agent update, use `agent fleet --no-update`.
-This affects one launch; it keeps authentication and existing update schedules.
-To see where startup time goes, run `AGENT_TIMING=1 agent fleet --no-update -- true`.
-The launcher prints phase times; the container startup hook also times updates
-and Codex authentication. Timings omit command arguments and credentials.
+To see where startup time goes, run `AGENT_TIMING=1 agent fleet -- true`.
+The launcher prints phase times, without command arguments or credentials.
 
-Each container records what its profile was built from. When `make switch`
-changes that profile's image or allowlist, the next launch replaces the
-container. Named history and login volumes are
-preserved; changes made only to the old container filesystem are discarded.
-`--rebuild` forces this.
+Both profiles run a *system* built by Nix from the same Home Manager config
+as this Mac ([`nix/container`](./nix/container)): the shared shell, editor
+and package list from `nix/home/common.nix` and `nix/packages.nix`, with
+Claude Code and Codex taken from nixpkgs. There is no image to build, no base
+distribution, package manager or sudo. `make switch` only evaluates each
+profile's system and pins its derivation and store path in `agent`. A launch
+that needs a system its VM lacks ships the derivation to a Nix container
+there, which builds it into the `agent-nix` Docker volume; only what changed
+is fetched. Containers start from an empty image with that volume's store
+mounted read-only, so the agents and every tool are read-only inside them,
+and a container is ready about a second after it is created.
 
-The audit profile runs an image built by Nix from the same Home Manager
-config as this Mac ([`nix/container`](./nix/container)): the shared shell,
-editor and package list from `nix/home/common.nix` and `nix/packages.nix`,
-with Claude Code and Codex taken from nixpkgs so they are read-only inside
-the container. There is no base distribution, package manager or sudo in it.
-`make switch` only evaluates that image and pins its derivation and tag in
-`agent`. The first `agent audit` after a change ships the derivation to a
-Nix container inside the audit VM, which builds it there and loads it into
-that VM's Docker; a launch that finds the pinned image usable builds nothing. The
-builder keeps its store in the `agent-nix` Docker volume, so later builds
-only fetch what changed. Each audit launch removes superseded `agent-audit`
-tags; Docker keeps one that still backs a container, so it goes on a launch
-after that container is replaced. `docker volume rm agent-nix` drops the builder's cache; point it at
-the audit VM's socket, `~/.colima/audit/docker.sock`. Fleet still builds
-the Dockerfile.
+Each container records the system it was created from. When `make switch`
+changes a profile's system (a package, the allowlist, the shared guidance or
+Git config), the next launch replaces the container, unless Claude or Codex
+is running in it: then it stays on its own system until they stop. Named
+history and login volumes are preserved; changes made only to the old
+container filesystem are discarded. `--rebuild` forces a replacement.
 
-Wrappers stage the trusted Dockerfile and profile in
-`~/.cache/agent-devcontainer`, outside the checkout, then pass the config path
-explicitly to the Dev Container CLI. They never create or overwrite a
-repository's `.devcontainer`, and URL audit destinations are parsed into safe
+A build first drops the systems that no container was created from and that
+no launch chose in the last hour, then collects what only they used. `docker volume rm agent-nix` drops a VM's whole store,
+once its agent containers are removed; for the audit VM, point `docker` at
+`~/.colima/audit/docker.sock`.
+
+`agent` never reads, creates or overwrites a repository's `.devcontainer`,
+and URL audit destinations are parsed into safe
 `host/group/repo` components under `~/sandbox/audit` with symlinks rejected.
 
 The fleet profile is only for trusted organizations. It shares one workspace
@@ -233,9 +232,10 @@ security add-generic-password -U -a "$USER" -s codex-api-key -w
 Each `setup-token` command prints a token; paste it at the corresponding hidden
 `security` password prompt. The wrapper exports the chosen item as
 `CLAUDE_CODE_OAUTH_TOKEN` and the Codex item as `CODEX_API_KEY`. Claude reads its
-variable directly; Codex's interactive TUI does not, so the post-start hook
+variable directly; Codex's interactive TUI does not, so each session
 exchanges a forwarded `CODEX_API_KEY` for persistent credentials via
-`codex login --with-api-key`. In both cases the keychain secret takes precedence
+`codex login --with-api-key`. Both reach only the session's own environment,
+never the container's stored configuration. In both cases the keychain secret takes precedence
 over an earlier interactive login inside the container.
 
 Both secrets are optional; without one, the wrapper unsets its variable and
@@ -247,9 +247,9 @@ Shared guidance lives in [`config/agents/CLAUDE.md`](./config/agents/CLAUDE.md).
 On activation, Home Manager links `~/.claude-shared/CLAUDE.md` to that source,
 backing up the previous real file with its configured `.hm-backup` suffix.
 Claude profiles and Codex's `~/.codex/AGENTS.md` keep their shared-tree links.
-Fleet mounts the repository file directly, read-only, so Colima can find it
-through its existing checkout mount. The audit VM has no checkout mount, so
-audit binds the copy `make switch` installed with the templates. Skills remain
+Containers bind the copy `make switch` pinned in their system, read-only,
+along with the Git config (and, for fleet, the signing public key and allowed
+signers); an edit reaches them after the next `make switch`. Skills remain
 externally managed in `~/.claude-shared/skills`, exposed to Codex at
 `~/.agents/skills`; a skill that is a symlink into a checkout is a dangling
 link inside audit containers.
@@ -286,21 +286,18 @@ Claude permission prompt. The shared outbound-data rule still requires approval 
 each request containing protected data, including web queries. Shell commands and
 account connectors retain their existing prompts.
 
-Fleet also refreshes both agents on start, at most once a day, because the image
-pins them at build time and a self-update cannot outlive the container. The
-audit profile keeps the pinned build. Failed or interrupted refreshes wait
-15 minutes before retrying, so repeated launches during an outage do not keep
-paying the update timeout.
+Neither profile updates the agents itself: Claude Code and Codex move with
+the locked nixpkgs input, so `nix flake update` followed by `make switch` is
+how containers get newer ones.
 
 Fleet applies an outbound domain allowlist, and additionally admits GitHub's
 published web/api/git IP ranges so SSH pushes through the forwarded agent do
 not depend on a DNS snapshot of `github.com`. Both profiles' lists are defined
 once in [`nix/container/profiles.nix`](./nix/container/profiles.nix) — currently
 identical, since fleet's Serena launch pulled PyPI into the shared base; audit
-is where ecosystems fleet has no use for would go. Audit's list is baked into
-its Nix image; fleet's reaches the Dockerfile build through the config that
-`make switch` stages. The root entrypoint arms the firewall
-before anything else runs, so the agent refresh is confined too. DNS goes
+is where ecosystems fleet has no use for would go. Each list is part of its
+profile's system. The root entrypoint arms the firewall before any session
+runs. DNS goes
 through a local `dnsmasq` that forwards only allowlisted names (and their
 subdomains) and refuses the rest, so lookups such as `<secret>.attacker.tld`
 cannot tunnel data out; every other uid's port-53 traffic is redirected to it,
@@ -331,15 +328,15 @@ Capabilities are dropped to the few the root entrypoint needs (`NET_ADMIN`/
 runs as a non-root user with no sudo grant under `no-new-privileges`, so it
 holds none of them. No profile relaxes Docker's default seccomp or AppArmor
 confinement: the container boundary is the sandbox. Codex therefore uses the
-devcontainer as its external sandbox in every profile — its nested Bubblewrap
+container as its external sandbox in every profile — its nested Bubblewrap
 sandbox, which would need `SYS_ADMIN`, `SYS_PTRACE`, and an unconfined seccomp
 profile, stays disabled — and audit retains its approval prompts.
 
 Docker runs inside the Colima VM, so a container escape lands in the VM's Linux
 rather than on macOS. [`config/colima/colima.yaml`](./config/colima/colima.yaml)
-replaces Colima's default read-write home mount with only the devcontainer bind
+replaces Colima's default read-write home mount with only the container bind
 sources, so `~/.ssh` and shell rc files are never shared with the VM; fleet
-binds the signing pubkey from `config/git/id_ed25519.pub`. This applies to all
+takes the signing pubkey from `config/git/id_ed25519.pub`. This applies to all
 Docker use: a host path outside those mounts binds as an empty VM directory,
 which the wrappers detect and refuse for their workspaces. Mount changes need
 `colima stop && colima start`.
@@ -347,7 +344,7 @@ which the wrappers detect and refuse for their workspaces. Mount changes need
 Audit containers run in a second VM, the `audit` Colima profile
 ([`config/colima/audit.yaml`](./config/colima/audit.yaml)), so an untrusted
 repository shares no kernel with fleet. That VM mounts only `~/sandbox/audit`
-read-write, plus the staged templates and the skills directory read-only: no
+read-write and the skills directory read-only: no
 `~/ghq`, no forwarded SSH agent, and none of fleet's login volumes. An escape
 from an audit container therefore cannot plant Git hooks in trusted checkouts
 or sign with the host's keys. `agent audit` starts the VM on demand without
@@ -363,18 +360,16 @@ by the in-container firewall only. Stop the VM with
 The firewall is defense in depth, not a substitute for the container boundary
 or reviewing requested approvals. Extend the domain lists in
 [`nix/container/profiles.nix`](./nix/container/profiles.nix) when a project
-legitimately needs another package registry; `make switch` restages the
-configs and the next launch rebuilds the image. The list is baked into the
-image rather than passed as an environment variable, so the root applier
+legitimately needs another package registry; after `make switch` the next
+launch builds the new system and replaces the container. The list comes from
+the read-only store rather than an environment variable, so the root applier
 reads it from a root-owned file the agent cannot rewrite.
 
-The package that stages these templates lives in
-[`nix/packages/devc.nix`](./nix/packages/devc.nix). Fleet's pinned `CODEX_VERSION`
-lives in the Dockerfile (audit takes Codex and Claude Code from the locked
-nixpkgs input); its Node version follows
-[`nix/packages/nodejs-bin.nix`](./nix/packages/nodejs-bin.nix) and its Go
-version [`nix/packages/go.nix`](./nix/packages/go.nix); the Go release
-digests sit in `devc.nix`.
+Per-profile settings (allowlist, environment, bound files, extra `docker run`
+arguments) live in [`nix/container/profiles.nix`](./nix/container/profiles.nix).
+The containers' Node version follows
+[`nix/packages/nodejs-bin.nix`](./nix/packages/nodejs-bin.nix) and their Go
+version [`nix/packages/go.nix`](./nix/packages/go.nix), as on the host.
 Use `make switch` to install updates. The `agent` wrapper is the only
 entry point; a bare `devc` is a guard that refuses to run
 so upstream's unsafe `up` / `template` / `self-install` / `update` subcommands
@@ -389,7 +384,7 @@ cannot be invoked.
 │   ├── packages.nix       # Package inventory shared with the agent containers
 │   ├── packages-workstation.nix  # Host-only packages
 │   ├── packages/          # Local package definitions missing from nixpkgs
-│   ├── container/         # Nix-built agent image and per-profile allowlists
+│   ├── container/         # Agent container systems and per-profile settings
 │   ├── hosts/
 │   │   └── Mac.nix        # Per-host overrides (one file per machine)
 │   ├── darwin/
@@ -406,7 +401,7 @@ cannot be invoked.
 ├── Makefile               # Task runner
 └── config/                # Dotfile source tree linked by Home Manager
     ├── alacritty/alacritty.toml
-    ├── agent-devcontainer/  # Claude/Codex image, profiles, firewall
+    ├── agent-devcontainer/  # Container entrypoint, session and firewall scripts
     ├── git/                  # gitconfig, gitignore_global
     ├── hammerspoon/          # init.lua, config/, lib/, modules/
     ├── karabiner/karabiner.json
