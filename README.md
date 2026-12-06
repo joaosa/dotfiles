@@ -187,8 +187,8 @@ is running in it: then it stays on its own system until they stop. Named
 history and login volumes are preserved; changes made only to the old
 container filesystem are discarded. `--rebuild` forces a replacement.
 
-A build first drops the systems that no container was created from and that
-no launch chose in the last hour, then collects what only they used. `docker volume rm agent-nix` drops a VM's whole store,
+A build drops the systems that no container was created from and that no
+launch chose in the last hour, then collects what only they used. `docker volume rm agent-nix` drops a VM's whole store,
 once its agent containers are removed; for the audit VM, point `docker` at
 `~/.colima/audit/docker.sock`.
 
