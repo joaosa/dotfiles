@@ -232,8 +232,8 @@ security add-generic-password -U -a "$USER" -s codex-api-key -w
 Each `setup-token` command prints a token; paste it at the corresponding hidden
 `security` password prompt. The wrapper exports the chosen item as
 `CLAUDE_CODE_OAUTH_TOKEN` and the Codex item as `CODEX_API_KEY`. Claude reads its
-variable directly; Codex's interactive TUI does not, so each session
-exchanges a forwarded `CODEX_API_KEY` for persistent credentials via
+variable directly; Codex's interactive TUI does not, so a session given a
+new or changed `CODEX_API_KEY` exchanges it for persistent credentials via
 `codex login --with-api-key`. Both reach only the session's own environment,
 never the container's stored configuration. In both cases the keychain secret takes precedence
 over an earlier interactive login inside the container.

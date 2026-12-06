@@ -83,7 +83,7 @@ case "$1" in
     elif [[ "$*" == *"{{.State}}"* ]]; then echo "$DOCKER_PS ${DOCKER_STATE:-running} ${DOCKER_SPEC:-} ${DOCKER_SYSTEM:-}"
     elif [[ "$*" == *agent.devcontainer.system* ]]; then echo "${DOCKER_SYSTEM:-}"
     else echo table; fi ;;
-  top) echo "${DOCKER_TOP:-zsh}" ;;
+  top) [[ "${DOCKER_TOP_RC:-0}" == 0 ]] || exit "$DOCKER_TOP_RC"; echo "${DOCKER_TOP:-zsh}" ;;
   image) exit "${BASE_IMAGE_RC:-0}" ;;
   import) cat >/dev/null ;;
   exec)
@@ -94,6 +94,7 @@ case "$1" in
     # holds one: it does once a build has run.
     if [[ "$2" == -d ]]; then
       [[ "${DOCKER_RUN_RC:-0}" == 0 ]] || exit "$DOCKER_RUN_RC"
+      [[ -z "${SYSTEM_COLLECTED:-}" ]] || rm -f "$HOME/.system-built"
       echo newcid
     elif [[ " $* " == *" -i "* ]]; then
       cat >/dev/null
@@ -262,7 +263,7 @@ while n:
     s = "0123456789abcdefghijklmnopqrstuv"[r] + s
 print(s.rjust(52, "0"))'),dst=/home/vscode/.claude"
 # Credentials reach the session, by name only, and never the container.
-called "docker exec --interactive --user 1000:1000 --workdir /workspace --env TERM --env COLORTERM --env AGENT_TIMING --env AGENT_CLAUDE_PROFILE --env CLAUDE_CODE_OAUTH_TOKEN --env CODEX_API_KEY newcid $fleet_system/bin/session zsh | token=token-for-svc-main-padded-to-twenty-chars account=main"
+called "docker exec --interactive --user 1000:1000 --workdir /workspace --env TZ=UTC --env TERM --env COLORTERM --env AGENT_TIMING --env AGENT_CLAUDE_PROFILE --env CLAUDE_CODE_OAUTH_TOKEN --env CODEX_API_KEY newcid $fleet_system/bin/session zsh | token=token-for-svc-main-padded-to-twenty-chars account=main"
 if grep -F "docker run -d" "$log" | grep -qv "token=none"; then fail "a credential was in a container's environment"; fi
 not_called "colima start"
 not_called "colima status"
@@ -303,7 +304,7 @@ special='repo with spaces; $HOME'
 mkdir -p "$org/$special"
 prompt='keep $(touch unwanted) and "quotes" literal'
 CWD="$org/$special" expect 0 "" -- fleet acme -- codex "$prompt" ''
-exec_ends_with --workdir "/workspace/$special" --env TERM --env COLORTERM --env AGENT_TIMING \
+exec_ends_with --workdir "/workspace/$special" --env TZ=UTC --env TERM --env COLORTERM --env AGENT_TIMING \
   --env AGENT_CLAUDE_PROFILE --env CLAUDE_CODE_OAUTH_TOKEN --env CODEX_API_KEY \
   newcid "$fleet_system/bin/session" codex "$prompt" ''
 expect 1 "workspace path has a character Docker's mount syntax cannot carry" -- audit "$(mkdir -p "$HOME/sandbox/audit/a,b/.git" && echo "$HOME/sandbox/audit/a,b")"
@@ -346,11 +347,28 @@ not_called "docker rm"
 not_called "docker exec"
 DOCKER_PS=c1 DOCKER_TOP="node /usr/local/bin/claude" expect 0 "" -- fleet acme --rebuild
 called "docker rm -f c1"
-# Agents at work keep their container, and its own system serves the session.
-DOCKER_PS=c1 DOCKER_SPEC=old DOCKER_SYSTEM=/nix/store/old-agent-system-fleet DOCKER_TOP="/nix/store/x-claude/bin/claude --resume" \
-  expect 0 "it stays on the system it was created from" -- fleet acme
+# Nor is one whose processes cannot be listed.
+DOCKER_PS=c1 DOCKER_SPEC=old DOCKER_SYSTEM=/nix/store/old-agent-system-fleet DOCKER_TOP_RC=1 \
+  expect 1 "could not tell whether agents are running" -- fleet acme
 not_called "docker rm"
-not_called "docker run -d"
+not_called "docker exec"
+# A stopped container has no agents to ask about.
+DOCKER_PS=c1 DOCKER_STATE=exited DOCKER_SPEC=old DOCKER_SYSTEM=/nix/store/old-agent-system-fleet DOCKER_TOP_RC=1 \
+  expect 0 "replacing it" -- fleet acme
+called "docker rm -f c1"
+# The host's timezone follows each session; a path keeps a placeholder-like name.
+TZ=Europe/Lisbon DOCKER_PS=c1 DOCKER_SPEC="$fleet_id" DOCKER_SYSTEM="$fleet_system" expect 0 "" -- fleet acme
+called "--env TZ=Europe/Lisbon "
+mkdir -p "$HOME/sandbox/audit/@HOME@/.git"
+expect 0 "" -- audit "$HOME/sandbox/audit/@HOME@"
+called "--mount=type=bind,src=$HOME/sandbox/audit/@HOME@,dst=/workspace "
+# Agents at work keep their container, and its own system serves the session.
+# That needs no build, so a system that cannot be built does not lock them out.
+rm -f "$HOME/.system-built"
+DOCKER_PS=c1 DOCKER_SPEC=old DOCKER_SYSTEM=/nix/store/old-agent-system-fleet DOCKER_TOP="/nix/store/x-claude/bin/claude --resume" \
+  SYSTEM_BUILD_RC=1 expect 0 "it stays on the system it was created from" -- fleet acme
+not_called "docker rm"
+not_called "docker run"
 called "c1 /nix/store/old-agent-system-fleet/bin/session zsh"
 DOCKER_PS=c1 DOCKER_SPEC=old DOCKER_SYSTEM=/nix/store/old-agent-system-fleet DOCKER_TOP="/nix/store/x-claude/bin/claude --resume" \
   expect 0 "" -- fleet acme --rebuild
@@ -373,6 +391,12 @@ DOCKER_RUN_RC=125 expect 1 "could not create this workspace's container" -- flee
 not_called "docker exec"
 BASE_IMAGE_RC=1 expect 0 "" -- fleet acme
 called "docker import - agent-base:1"
+# A system collected by a concurrent build while its container was created
+# fails the launch, and the next one builds it again.
+SYSTEM_COLLECTED=1 expect 1 "store lost this system while its container was created" -- fleet acme
+called "docker rm -f newcid"
+not_called "docker exec"
+expect 0 "Building this system in the default VM" -- fleet acme
 
 # Agents left running after the shell exits.
 DOCKER_PS=c1 DOCKER_SPEC="$fleet_id" DOCKER_SYSTEM="$fleet_system" DOCKER_TOP="node /usr/local/bin/claude" expect 0 "agent stop acme" -- fleet acme
@@ -385,7 +409,7 @@ CLAUDE_CODE_OAUTH_TOKEN=inherited CODEX_API_KEY=inherited CWD="$audited" expect 
 called "compression=none $audit_drv"
 called "--label=devcontainer.local_folder=$audited --label=agent.devcontainer.profile=audit --label agent.devcontainer.spec=$(jq -r .audit.id "$spec") --label agent.devcontainer.system=$audit_system --label agent.devcontainer.org= "
 called "--mount=type=bind,src=$audited/.git,dst=/workspace/.git,readonly"
-called "docker exec --interactive --user 1000:1000 --workdir /workspace --env TERM --env COLORTERM --env AGENT_TIMING newcid $audit_system/bin/session zsh | token=none account=none"
+called "docker exec --interactive --user 1000:1000 --workdir /workspace --env TZ=UTC --env TERM --env COLORTERM --env AGENT_TIMING newcid $audit_system/bin/session zsh | token=none account=none"
 if grep -F "docker run -d" "$log" | grep -q "ssh-auth.sock"; then fail "audit was given the SSH agent"; fi
 not_called "security find"
 not_called "ssh-add"

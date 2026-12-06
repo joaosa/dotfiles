@@ -214,6 +214,15 @@ volume_id() {
   printf '%s\n' "$out"
 }
 
+# root_system <system>: add or renew a system's collection root in the
+# selected VM's store; fails when the store does not hold the system.
+root_system() {
+  # shellcheck disable=SC2016 # expanded inside the builder container
+  docker run --rm --log-driver none -v agent-nix:/nix "$AGENT_NIX_IMAGE" \
+    sh -c 'test -e "$1/bin/init" && nix-store --realise --add-root "/nix/var/nix/gcroots/agent/${1##*/}" "$1"' \
+    _ "$1" </dev/null &>/dev/null
+}
+
 # ensure_system <system> <drv>: make the selected VM's Nix store hold a pinned
 # system. The Mac only evaluated it; a Nix container in the VM builds that
 # exact derivation into the agent-nix volume, which only these builders
@@ -222,13 +231,12 @@ volume_id() {
 # Each system has a collection root there. A launch only adds or renews one;
 # a build first drops roots that no container was created from and that are
 # over an hour old, so a system another launch just chose is not collected.
+# A launch renews its root again once its container exists: if a build still
+# collected the system in between, that fails and the next launch rebuilds.
 ensure_system() {
   local system="$1" drv="$2" root="/nix/var/nix/gcroots/agent/${1##*/}" cache err used name rc=0
   local -a keep=()
-  # shellcheck disable=SC2016 # expanded inside the builder container
-  docker run --rm --log-driver none -v agent-nix:/nix "$AGENT_NIX_IMAGE" \
-    sh -c 'test -e "$1/bin/init" && nix-store --realise --add-root "$2" "$1"' _ "$system" "$root" \
-    </dev/null &>/dev/null && return 0
+  root_system "$system" && return 0
 
   echo "Building this system in the $VM VM; the first build downloads its packages." >&2
   used="$(docker ps -a --filter label=agent.devcontainer.system --format '{{.Label "agent.devcontainer.system"}}')" \
@@ -315,9 +323,12 @@ fleet_dir() {
   printf '%s\n' "$ORGS_ROOT/$org"
 }
 
-# Agents at work in a container, by its process list.
+# Whether agents are at work in a running container, by its process list;
+# 2 when that cannot be read.
 agents_running() {
-  docker top "$1" -eo args 2>/dev/null | grep -qE '(^|[ /])\.?(claude|codex)(-wrapped)?( |$)'
+  local processes
+  processes="$(docker top "$1" -eo args 2>/dev/null)" || return 2
+  grep -qE '(^|[ /])\.?(claude|codex)(-wrapped)?( |$)' <<<"$processes"
 }
 
 # launch <dir> <profile> <claude-profile> <workdir> [<cmd>...]: open a session
@@ -328,7 +339,7 @@ launch() {
   shift 4
   local -a cmd=("$@")
   ((${#cmd[@]})) || cmd=(zsh)
-  local identity listing system drv spec_id labels volumes var id="" state="" built="" built_id="" current=1 rc=0
+  local identity listing system drv spec_id labels volumes var id="" state="" built="" built_id="" current=1 hold=0 rc=0
   local -a hidden=() run_args exec_args forward
 
   [[ "$dir" != *[,\"$'\n']* ]] \
@@ -367,16 +378,31 @@ launch() {
   [[ -n "$id" && "${REBUILD:-0}" != 1 && "$built_id" == "$spec_id" ]] || current=0
   timing "workspace setup"
 
-  # Built before anything is removed, so a failure leaves the old container.
-  ((current)) || ensure_system "$system" "$drv" || return 1
-  if ((!current)) && [[ -n "$id" && "${REBUILD:-0}" != 1 ]] && agents_running "$id"; then
-    # Every system update replaces containers, but not under agents at work:
-    # they keep theirs, on the system it was created from, until they stop.
+  # Every system update replaces containers, but not under agents at work:
+  # they keep theirs, on the system it was created from, until they stop.
+  held() {
+    hold=0
+    [[ -n "$id" && "${REBUILD:-0}" != 1 && "$state" == running ]] || return 0
+    agents_running "$id"
+    case "$?" in
+      1) return 0 ;;
+      0) ;;
+      *) { echo "could not tell whether agents are running in this workspace's container; run agent doctor" >&2; return 1; } ;;
+    esac
     [[ "$built" == /nix/store/* ]] || {
       echo "Agents are running in this workspace's container, which predates this launcher and cannot be" \
         "attached; stop them (agent stop), then launch again." >&2
       return 1
     }
+    hold=1
+  }
+  if ((!current)); then
+    held || return 1
+    # Built before anything is removed, so a failure leaves the old container;
+    # checked again after, since a build can take minutes.
+    ((hold)) || { ensure_system "$system" "$drv" && held; } || return 1
+  fi
+  if ((hold)); then
     echo "Agents are running in this workspace's container, so it stays on the system it was created from;" \
       "stop them and launch again to update it." >&2
     system="$built"
@@ -387,10 +413,10 @@ launch() {
     docker image inspect agent-base:1 &>/dev/null \
       || tar -c -T /dev/null | docker import - agent-base:1 >/dev/null \
       || { echo "could not create the empty base image in the $VM VM" >&2; return 1; }
-    mapfile -d '' -t run_args < <(jq -j --arg profile "$profile" --arg WORKSPACE "$dir" --arg BASENAME "${dir##*/}" \
-      --arg ID "$volumes" --arg HOME "$HOME" --argjson labels "$labels" \
-      '(.[$profile].run[] | gsub("@WORKSPACE@"; $WORKSPACE) | gsub("@BASENAME@"; $BASENAME)
-          | gsub("@ID@"; $ID) | gsub("@HOME@"; $HOME)),
+    # One pass, so a path that itself holds a placeholder stays literal.
+    mapfile -d '' -t run_args < <(jq -j --arg profile "$profile" --argjson labels "$labels" \
+      --arg WORKSPACE "$dir" --arg BASENAME "${dir##*/}" --arg ID "$volumes" --arg HOME "$HOME" \
+      '(.[$profile].run[] | gsub("@(?<name>WORKSPACE|BASENAME|ID|HOME)@"; $ARGS.named[.name])),
         ($labels | to_entries[] | "--label=\(.key)=\(.value)")
        | . + "\u0000"' "$AGENT_SPEC")
     ((${#run_args[@]})) || { echo "could not read how to run the $profile profile" >&2; return 1; }
@@ -400,8 +426,13 @@ launch() {
     # its container Docker lets one win.
     id="$(docker run -d --name "agent-$identity-${volumes:0:12}" "${run_args[@]}" \
       --label "agent.devcontainer.spec=$spec_id" --label "agent.devcontainer.system=$system" \
-      --label "agent.devcontainer.org=$(org_of "$dir")" --env "TZ=${TZ:-UTC}" agent-base:1)" \
+      --label "agent.devcontainer.org=$(org_of "$dir")" agent-base:1)" \
       || { echo "could not create this workspace's container (Docker's error is above); if another launch just did, run the command again" >&2; return 1; }
+    root_system "$system" || {
+      docker rm -f "$id" &>/dev/null
+      echo "the $VM VM's store lost this system while its container was created; run the command again" >&2
+      return 1
+    }
   elif [[ "$state" != running ]]; then
     docker start "$id" >/dev/null \
       || { echo "could not start this workspace's container; run agent doctor" >&2; return 1; }
@@ -410,7 +441,7 @@ launch() {
 
   # The session waits for the container's entrypoint, then runs the command
   # as the user. It receives only the variables its profile forwards.
-  exec_args=(--interactive --user 1000:1000 --workdir "$workdir")
+  exec_args=(--interactive --user 1000:1000 --workdir "$workdir" --env "TZ=${TZ:-UTC}")
   [[ ! -t 0 ]] || exec_args+=(--tty)
   mapfile -t forward < <(spec "$profile" '.forward[]')
   for var in TERM COLORTERM AGENT_TIMING "${forward[@]}"; do
