@@ -9,7 +9,7 @@
 }:
 
 # The official Rust release nixpkgs bootstraps from, with the components
-# and wasm target the agent image's default toolchain needs. rustup, on
+# and wasm target the agent containers' default toolchain needs. rustup, on
 # PATH from the shared packages, runs it as a linked toolchain.
 let
   inherit (rust.packages.prebuilt.rustc-unwrapped) src version;
@@ -61,7 +61,7 @@ stdenv.mkDerivation {
   dontStrip = true;
 
   meta = {
-    description = "Official Rust toolchain for the agent container image";
+    description = "Official Rust toolchain for the agent containers";
     homepage = "https://www.rust-lang.org/";
     sourceProvenance = [ lib.sourceTypes.binaryNativeCode ];
     license = [

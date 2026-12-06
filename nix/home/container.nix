@@ -5,12 +5,12 @@
   ...
 }:
 
-# Home config for the Linux agent containers: the shared module alone. The
-# image bakes its generation in; nothing activates it.
+# Home config for the Linux agent containers: the shared module alone. A
+# profile's system links its generation; nothing activates it.
 let
   homeDir = "/home/${username}";
   # No checkout to link into: each config path is copied into the store by
-  # content, so the image only changes when one of them does.
+  # content, so a system only changes when one of them does.
   link =
     relativePath:
     builtins.path {
