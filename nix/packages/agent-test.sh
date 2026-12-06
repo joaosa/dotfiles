@@ -84,6 +84,7 @@ case "$1" in
     elif [[ "$*" == *agent.devcontainer.system* ]]; then echo "${DOCKER_SYSTEM:-}"
     else echo table; fi ;;
   top) [[ "${DOCKER_TOP_RC:-0}" == 0 ]] || exit "$DOCKER_TOP_RC"; echo "${DOCKER_TOP:-zsh}" ;;
+  inspect) [[ "${DOCKER_STATE:-running}" == running ]] && echo true || echo false ;;
   image) exit "${BASE_IMAGE_RC:-0}" ;;
   import) cat >/dev/null ;;
   exec)
@@ -352,7 +353,7 @@ DOCKER_PS=c1 DOCKER_SPEC=old DOCKER_SYSTEM=/nix/store/old-agent-system-fleet DOC
   expect 1 "could not tell whether agents are running" -- fleet acme
 not_called "docker rm"
 not_called "docker exec"
-# A stopped container has no agents to ask about.
+# A stopped container has none, by its state now and not when it was listed.
 DOCKER_PS=c1 DOCKER_STATE=exited DOCKER_SPEC=old DOCKER_SYSTEM=/nix/store/old-agent-system-fleet DOCKER_TOP_RC=1 \
   expect 0 "replacing it" -- fleet acme
 called "docker rm -f c1"

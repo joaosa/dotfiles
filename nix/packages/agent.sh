@@ -323,11 +323,14 @@ fleet_dir() {
   printf '%s\n' "$ORGS_ROOT/$org"
 }
 
-# Whether agents are at work in a running container, by its process list;
-# 2 when that cannot be read.
+# Whether agents are at work in a container, by its process list: a stopped
+# one has none, and 2 means the list could not be read.
 agents_running() {
   local processes
-  processes="$(docker top "$1" -eo args 2>/dev/null)" || return 2
+  processes="$(docker top "$1" -eo args 2>/dev/null)" || {
+    [[ "$(docker inspect -f '{{.State.Running}}' "$1" 2>/dev/null)" == false ]] && return 1
+    return 2
+  }
   grep -qE '(^|[ /])\.?(claude|codex)(-wrapped)?( |$)' <<<"$processes"
 }
 
@@ -382,7 +385,7 @@ launch() {
   # they keep theirs, on the system it was created from, until they stop.
   held() {
     hold=0
-    [[ -n "$id" && "${REBUILD:-0}" != 1 && "$state" == running ]] || return 0
+    [[ -n "$id" && "${REBUILD:-0}" != 1 ]] || return 0
     agents_running "$id"
     case "$?" in
       1) return 0 ;;
