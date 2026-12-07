@@ -210,7 +210,7 @@ root_system() {
 # A launch renews its root again once its container exists: had the system
 # been collected in between, that fails and the next launch rebuilds.
 ensure_system() {
-  local system="$1" drv="$2" root="/nix/var/nix/gcroots/agent/${1##*/}" cache err used name rc=0
+  local system="$1" drv="$2" root="/nix/var/nix/gcroots/agent/${1##*/}" cache err used name rc=0 waited=0
   local -a keep=()
   root_system "$system" && return 0
 
@@ -225,15 +225,27 @@ ensure_system() {
     tail -n 5 <<<"$err" >&2
     rc=1
   else
-    tar -C "$cache" -c . \
-      | docker run --rm -i --log-driver none -v agent-nix:/nix "$AGENT_NIX_IMAGE" \
-        sh -c "$(<"$AGENT_BUILDER")" \
-        _ "$system" "$root" "$drv" "${keep[@]}" >&2 || rc=$?
+    # One builder at a time in a VM, by the name Docker keeps unique, so one
+    # build's sweep and collection never overlap another's. Docker's own 125
+    # while that name is taken means wait; a build takes minutes.
+    while :; do
+      rc=0
+      tar -C "$cache" -c . \
+        | docker run --rm -i --name agent-nix-builder --log-driver none -v agent-nix:/nix "$AGENT_NIX_IMAGE" \
+          sh -c "$(<"$AGENT_BUILDER")" \
+          _ "$system" "$root" "$drv" "${keep[@]}" >&2 || rc=$?
+      ((rc == 125 && waited < 1800)) \
+        && [[ -n "$(docker ps -aq --filter 'name=^agent-nix-builder$' 2>/dev/null)" ]] || break
+      ((waited)) || echo "Another build is running in the $VM VM; waiting for it." >&2
+      sleep 3
+      waited=$((waited + 3))
+    done
   fi
   rm -rf "$cache"
   ((rc == 0)) || {
     echo "could not build this system in the $VM VM (the error is above); if its disk is full, free space" \
-      "there or apply a larger disk from its colima.yaml: colima stop --profile $VM, then launch again" >&2
+      "there or apply a larger disk from its colima.yaml: colima stop --profile $VM, then launch again." \
+      "If no other build is running, remove a leftover builder: docker rm -f agent-nix-builder" >&2
     return 1
   }
   timing "system build"

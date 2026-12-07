@@ -78,6 +78,11 @@ case "$1" in
   rm) exit "${DOCKER_RM_RC:-0}" ;;
   ps)
     [[ "${DOCKER_PS_RC:-0}" == 0 ]] || exit "$DOCKER_PS_RC"
+    # Asked once whether another builder holds the name; then it is gone.
+    if [[ "$*" == *agent-nix-builder* ]]; then
+      [[ ! -e "$HOME/.builder-busy" ]] || { rm "$HOME/.builder-busy"; echo otherbuilder; }
+      exit 0
+    fi
     [[ -z "${DOCKER_PS:-}" ]] && exit 0
     if [[ "$*" == *-aq* ]]; then echo "$DOCKER_PS"
     elif [[ "$*" == *"{{.State}}"* ]]; then echo "$DOCKER_PS ${DOCKER_STATE:-running} ${DOCKER_SPEC:-} ${DOCKER_SYSTEM:-}"
@@ -99,6 +104,8 @@ case "$1" in
       [[ -z "${SYSTEM_COLLECTED:-}" ]] || rm -f "$HOME/.system-built"
       echo newcid
     elif [[ " $* " == *" -i "* ]]; then
+      # Like Docker, which refuses a name another container holds.
+      [[ ! -e "$HOME/.builder-busy" ]] || exit 125
       cat >/dev/null
       [[ "${SYSTEM_BUILD_RC:-0}" == 0 ]] || exit "$SYSTEM_BUILD_RC"
       touch "$HOME/.system-built"
@@ -262,7 +269,7 @@ session_is claude --help
 rm -f "$HOME/.system-built"
 expect 0 "Building this system in the default VM" -- fleet acme
 called "nix --extra-experimental-features nix-command copy --to file://"
-called "docker run --rm -i --log-driver none -v agent-nix:/nix nixos/nix@sha256:"
+called "docker run --rm -i --name agent-nix-builder --log-driver none -v agent-nix:/nix nixos/nix@sha256:"
 called "docker run -d --name agent-fleet-"
 called "--label=devcontainer.local_folder=$org --label=agent.devcontainer.profile=fleet --label=agent.devcontainer.spec=$fleet_id --label=agent.devcontainer.system=$fleet_system --label=agent.devcontainer.org=acme"
 called "--mount=type=bind,src=$org,dst=/workspace"
@@ -389,6 +396,15 @@ not_called "docker exec"
 DOCKER_PS=c1 NIX_COPY_RC=1 expect 1 "could not build this system in the default VM" -- fleet acme
 not_called "docker run --rm -i"
 not_called "docker rm"
+# A build waits for another one in the same VM, then runs; Docker failing for
+# any other reason is not waited on.
+touch "$HOME/.builder-busy"
+expect 0 "Another build is running in the default VM; waiting for it." -- fleet acme
+[[ "$(grep -c -- "--name agent-nix-builder" "$log")" == 2 ]] || fail "a build did not retry after waiting"
+called "docker run -d"
+rm -f "$HOME/.system-built"
+SYSTEM_BUILD_RC=125 expect 1 "remove a leftover builder: docker rm -f agent-nix-builder" -- fleet acme
+[[ "$(grep -c -- "--name agent-nix-builder" "$log")" == 1 ]] || fail "a failed build was retried"
 # A build keeps the systems containers were created from.
 DOCKER_PS=c1 DOCKER_SPEC=old DOCKER_SYSTEM=/nix/store/old-agent-system-fleet expect 0 "" -- fleet acme
 called "$fleet_system /nix/var/nix/gcroots/agent/${fleet_system##*/} /nix/store/"

@@ -102,14 +102,13 @@ build 0
 [[ -L "$roots/renewed" && ! -L "$roots/dropped" && ! -e "$roots.sweep.left" ]] || fail "an interrupted sweep was not recovered"
 [[ "$(calls)" == "nix-copy realise gc " ]] || fail "recovering a sweep ran: $(calls)"
 
-# Another builder's sweep directory is not removed with a root in it: here
-# that builder sets one aside just after this one emptied the directory.
+# A root both set aside and since recreated is not kept twice.
 reset
-mkdir "$roots.sweep.active"
-stub rmdir 'ln -s "$STORE/late" "$1/late"; command -p rmdir "$@"'
-STORE="$work/store" build 0
-rm "$stubs/rmdir"
-[[ -L "$roots.sweep.active/late" ]] || fail "a root another builder set aside was deleted"
+mkdir "$roots.sweep.left"
+ln -s "$work/store/twice" "$roots.sweep.left/twice"
+ln -s "$work/store/twice" "$roots/twice"
+build 0
+[[ -L "$roots/twice" && ! -e "$roots.sweep.left" ]] || fail "a duplicate set-aside root was kept"
 
 # The session. Its two fixed container paths are pointed into the sandbox.
 fake="$work/system"
