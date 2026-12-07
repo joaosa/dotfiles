@@ -42,9 +42,10 @@ let
   sshSocket = "/run/host-services/ssh-auth.sock";
 in
 {
-  # Currently the same list; separate entries so the profiles can diverge.
   audit = {
-    domains = fleetDomains;
+    # Fleet's list plus the host an interactive Claude login goes through;
+    # fleet sessions carry a token instead.
+    domains = fleetDomains ++ [ "platform.claude.com" ];
     githubMeta = false;
     env = {
       CLAUDE_BYPASS_PERMISSIONS = "0";
