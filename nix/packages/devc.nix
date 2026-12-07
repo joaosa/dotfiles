@@ -27,6 +27,7 @@ stdenvNoCC.mkDerivation {
       [
         "devc-audit-slug"
         "devc-git-guard"
+        "devc-launch-plan"
       ]
     }
 

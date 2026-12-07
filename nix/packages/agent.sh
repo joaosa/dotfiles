@@ -190,30 +190,6 @@ preflight() {
   timing "VM readiness"
 }
 
-# spec <profile> <filter>: a value from the profile's pinned system: its store
-# path, the derivation that builds it, how a container of it is run, and the
-# id of those that containers are labelled with.
-spec() {
-  jq -r --arg profile "$1" ".[\$profile] | $2" "$AGENT_SPEC"
-}
-
-# volume_id <labels-json>: the id the Dev Container CLI derived from a
-# container's labels, which names the volumes holding its logins and history:
-# the SHA-256 of the sorted labels as 52 base-32 digits.
-volume_id() {
-  local hex digits=0123456789abcdefghijklmnopqrstuv out="" i start n
-  hex="$(jq -cS . <<<"$1" | tr -d '\n' | sha256sum | cut -c1-64)" || return 1
-  for ((i = 64; i > 0; i -= 5)); do
-    start=$((i > 5 ? i - 5 : 0))
-    n=$((16#${hex:start:i-start}))
-    for _ in 1 2 3 4; do
-      out="${digits:n%32:1}$out"
-      n=$((n / 32))
-    done
-  done
-  printf '%s\n' "$out"
-}
-
 # root_system <system>: add or renew a system's collection root in the
 # selected VM's store; fails when the store does not hold the system.
 root_system() {
@@ -335,8 +311,8 @@ launch() {
   shift 4
   local -a cmd=("$@")
   ((${#cmd[@]})) || cmd=(zsh)
-  local identity listing system drv spec_id labels volumes var id="" state="" built="" built_id="" current=1 hold=0 rc=0
-  local -a hidden=() run_args exec_args forward
+  local identity listing system drv spec_id name var id="" state="" built="" built_id="" current=1 hold=0 rc=0
+  local -a hidden=() plan run_args exec_args forward
 
   [[ "$dir" != *[,\"$'\n']* ]] \
     || { echo "workspace path has a character Docker's mount syntax cannot carry: $dir" >&2; return 1; }
@@ -356,14 +332,15 @@ launch() {
   [[ "$profile" != audit ]] || audit_mounts_ok \
     || { echo "the audit VM's host mounts differ from its managed colima.yaml; stop it with: colima stop --profile audit" >&2; return 1; }
 
-  read -r system drv spec_id < <(spec "$profile" '"\(.system) \(.drv) \(.id)"') && [[ "$system" == /nix/store/* ]] \
-    || { echo "no pinned system for the $profile profile" >&2; return 1; }
-  # The account label separates the volumes too: their id hashes the labels.
+  # The pinned system and how a container of it is run for this workspace.
   identity="$(identity_profile "$profile" "$claude_profile")"
-  labels="$(jq -cn --arg dir "$dir" --arg profile "$profile" --arg identity "$identity" --arg account "$claude_profile" \
-    '{"devcontainer.local_folder": $dir, "agent.devcontainer.profile": $identity}
-     + if $identity == $profile then {} else {"agent.devcontainer.claude-profile": $account} end')"
-  volumes="$(volume_id "$labels")" || return 1
+  mapfile -d '' -t plan < <("$AGENT_DEVC/libexec/devc-launch-plan" "$AGENT_SPEC" "$profile" "$identity" \
+    "$claude_profile" "$dir" "$HOME" "$(org_of "$dir")")
+  ((${#plan[@]} > 5)) && [[ "${plan[0]}" == /nix/store/* ]] \
+    || { echo "no pinned system for the $profile profile" >&2; return 1; }
+  system="${plan[0]}" drv="${plan[1]}" spec_id="${plan[2]}" name="${plan[3]}"
+  forward=("${plan[@]:5:plan[4]}")
+  run_args=("${plan[@]:5+plan[4]}")
 
   listing=$(docker ps -a --filter "label=devcontainer.local_folder=$dir" \
     --filter "label=agent.devcontainer.profile=$identity" \
@@ -409,20 +386,9 @@ launch() {
     docker image inspect agent-base:1 &>/dev/null \
       || tar -c -T /dev/null | docker import - agent-base:1 >/dev/null \
       || { echo "could not create the empty base image in the $VM VM" >&2; return 1; }
-    # One pass, so a path that itself holds a placeholder stays literal.
-    mapfile -d '' -t run_args < <(jq -j --arg profile "$profile" --argjson labels "$labels" \
-      --arg WORKSPACE "$dir" --arg BASENAME "${dir##*/}" --arg ID "$volumes" --arg HOME "$HOME" \
-      '(.[$profile].run[] | gsub("@(?<name>WORKSPACE|BASENAME|ID|HOME)@"; $ARGS.named[.name])),
-        ($labels | to_entries[] | "--label=\(.key)=\(.value)")
-       | . + "\u0000"' "$AGENT_SPEC")
-    ((${#run_args[@]})) || { echo "could not read how to run the $profile profile" >&2; return 1; }
     [[ -z "$id" ]] || docker rm -f "$id" >/dev/null \
       || { echo "could not remove this workspace's old container; run agent doctor" >&2; return 1; }
-    # The name is the workspace's own, so of two launches racing to create
-    # its container Docker lets one win.
-    id="$(docker run -d --name "agent-$identity-${volumes:0:12}" "${run_args[@]}" \
-      --label "agent.devcontainer.spec=$spec_id" --label "agent.devcontainer.system=$system" \
-      --label "agent.devcontainer.org=$(org_of "$dir")" agent-base:1)" \
+    id="$(docker run -d --name "$name" "${run_args[@]}" agent-base:1)" \
       || { echo "could not create this workspace's container (Docker's error is above); if another launch just did, run the command again" >&2; return 1; }
     root_system "$system" || {
       docker rm -f "$id" &>/dev/null
@@ -439,7 +405,6 @@ launch() {
   # as the user. It receives only the variables its profile forwards.
   exec_args=(--interactive --user 1000:1000 --workdir "$workdir" --env "TZ=${TZ:-UTC}")
   [[ ! -t 0 ]] || exec_args+=(--tty)
-  mapfile -t forward < <(spec "$profile" '.forward[]')
   for var in TERM COLORTERM AGENT_TIMING "${forward[@]}"; do
     [[ -z "$var" ]] || exec_args+=(--env "$var")
   done

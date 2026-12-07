@@ -137,6 +137,16 @@ expect() {
 called() { grep -qF -- "$1" "$log" || fail "no call matching: $1 in: $(cat "$log")"; }
 not_called() { if grep -qF -- "$1" "$log"; then fail "unexpected call matching: $1"; fi; }
 has() { [[ "$out" == *"$1"* ]] || fail "output lacks: $1 in: $out"; }
+# cli_id <sorted compact labels>: the Dev Container CLI's id for them, worked
+# out apart from the launcher: their SHA-256 as 52 base-32 digits.
+cli_id() {
+  printf '%s' "$1" | sha256sum | python3 -c 'import sys
+n, s = int(sys.stdin.read().split()[0], 16), ""
+while n:
+    n, r = divmod(n, 32)
+    s = "0123456789abcdefghijklmnopqrstuv"[r] + s
+print(s.rjust(52, "0"))'
+}
 # Compare argument boundaries too: whitespace and shell syntax must survive.
 exec_ends_with() {
   local -a args
@@ -253,16 +263,11 @@ expect 0 "Building this system in the default VM" -- fleet acme
 called "nix --extra-experimental-features nix-command copy --to file://"
 called "docker run --rm -i --log-driver none -v agent-nix:/nix nixos/nix@sha256:"
 called "docker run -d --name agent-fleet-"
-called "--label=devcontainer.local_folder=$org --label=agent.devcontainer.profile=fleet --label agent.devcontainer.spec=$fleet_id --label agent.devcontainer.system=$fleet_system --label agent.devcontainer.org=acme"
+called "--label=devcontainer.local_folder=$org --label=agent.devcontainer.profile=fleet --label=agent.devcontainer.spec=$fleet_id --label=agent.devcontainer.system=$fleet_system --label=agent.devcontainer.org=acme"
 called "--mount=type=bind,src=$org,dst=/workspace"
 called "--mount=type=bind,src=$HOME/.claude-shared/skills,dst=/home/vscode/.claude/skills,readonly"
 # The volumes keep the names the Dev Container CLI gave them.
-called "src=devc-acme-fleet-claude-$(printf '%s' "{\"agent.devcontainer.profile\":\"fleet\",\"devcontainer.local_folder\":\"$org\"}" | sha256sum | python3 -c 'import sys
-n, s = int(sys.stdin.read().split()[0], 16), ""
-while n:
-    n, r = divmod(n, 32)
-    s = "0123456789abcdefghijklmnopqrstuv"[r] + s
-print(s.rjust(52, "0"))'),dst=/home/vscode/.claude"
+called "src=devc-acme-fleet-claude-$(cli_id "{\"agent.devcontainer.profile\":\"fleet\",\"devcontainer.local_folder\":\"$org\"}"),dst=/home/vscode/.claude"
 # Credentials reach the session, by name only, and never the container.
 called "docker exec --interactive --user 1000:1000 --workdir /workspace --env TZ=UTC --env TERM --env COLORTERM --env AGENT_TIMING --env AGENT_CLAUDE_PROFILE --env CLAUDE_CODE_OAUTH_TOKEN --env CODEX_API_KEY newcid $fleet_system/bin/session zsh | token=token-for-svc-main-padded-to-twenty-chars account=main"
 if grep -F "docker run -d" "$log" | grep -qv "token=none"; then fail "a credential was in a container's environment"; fi
@@ -283,6 +288,7 @@ not_called "docker run --rm -i"
 CWD="$org/repo/sub" expect 0 "" -- fleet --alt -- claude --resume
 called "--label=agent.devcontainer.profile=fleet-alt --label=agent.devcontainer.claude-profile=alt"
 called "docker run -d --name agent-fleet-alt-"
+called "src=devc-acme-fleet-codex-$(cli_id "{\"agent.devcontainer.claude-profile\":\"alt\",\"agent.devcontainer.profile\":\"fleet-alt\",\"devcontainer.local_folder\":\"$org\"}"),dst=/home/vscode/.codex"
 called "--workdir /workspace/repo/sub "
 called "session claude --resume | token=token-for-svc-alt-padded-to-twenty-chars account=alt"
 session_is claude --resume
@@ -408,7 +414,7 @@ DOCKER_PS=c1 DOCKER_SPEC="$fleet_id" DOCKER_SYSTEM="$fleet_system" DOCKER_TOP="z
 rm -f "$HOME/.system-built"
 CLAUDE_CODE_OAUTH_TOKEN=inherited CODEX_API_KEY=inherited CWD="$audited" expect 0 "Building this system in the audit VM" -- audit
 called "compression=none $audit_drv"
-called "--label=devcontainer.local_folder=$audited --label=agent.devcontainer.profile=audit --label agent.devcontainer.spec=$(jq -r .audit.id "$spec") --label agent.devcontainer.system=$audit_system --label agent.devcontainer.org= "
+called "--label=devcontainer.local_folder=$audited --label=agent.devcontainer.profile=audit --label=agent.devcontainer.spec=$(jq -r .audit.id "$spec") --label=agent.devcontainer.system=$audit_system --label=agent.devcontainer.org= "
 called "--mount=type=bind,src=$audited/.git,dst=/workspace/.git,readonly"
 called "docker exec --interactive --user 1000:1000 --workdir /workspace --env TZ=UTC --env TERM --env COLORTERM --env AGENT_TIMING newcid $audit_system/bin/session zsh | token=none account=none"
 if grep -F "docker run -d" "$log" | grep -q "ssh-auth.sock"; then fail "audit was given the SSH agent"; fi
