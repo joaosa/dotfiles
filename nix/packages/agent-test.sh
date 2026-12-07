@@ -83,7 +83,8 @@ case "$1" in
     elif [[ "$*" == *"{{.State}}"* ]]; then echo "$DOCKER_PS ${DOCKER_STATE:-running} ${DOCKER_SPEC:-} ${DOCKER_SYSTEM:-}"
     elif [[ "$*" == *agent.devcontainer.system* ]]; then echo "${DOCKER_SYSTEM:-}"
     else echo table; fi ;;
-  top) [[ "${DOCKER_TOP_RC:-0}" == 0 ]] || exit "$DOCKER_TOP_RC"; echo "${DOCKER_TOP:-zsh}" ;;
+  # Like Docker, which refuses a process listing without the pid column.
+  top) [[ "${DOCKER_TOP_RC:-0}" == 0 && "$*" == *"-eo pid,"* ]] || exit 1; echo "${DOCKER_TOP:-zsh}" ;;
   inspect) [[ "${DOCKER_STATE:-running}" == running ]] && echo true || echo false ;;
   image) exit "${BASE_IMAGE_RC:-0}" ;;
   import) cat >/dev/null ;;

@@ -296,7 +296,8 @@ fleet_dir() {
 # one has none, and 2 means the list could not be read.
 agents_running() {
   local processes
-  processes="$(docker top "$1" -eo args 2>/dev/null)" || {
+  # Docker's listing needs the pid column to be there.
+  processes="$(docker top "$1" -eo pid,args 2>/dev/null)" || {
     [[ "$(docker inspect -f '{{.State.Running}}' "$1" 2>/dev/null)" == false ]] && return 1
     return 2
   }
