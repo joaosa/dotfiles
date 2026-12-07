@@ -229,10 +229,10 @@ root_system() {
 # write and agent containers mount read-only.
 #
 # Each system has a collection root there. A launch only adds or renews one;
-# a build drops roots that no container was created from and that are over
-# an hour old, so a system another launch just chose is not collected.
-# A launch renews its root again once its container exists: if a build still
-# collected the system in between, that fails and the next launch rebuilds.
+# a build (agent-build.sh) drops roots that no container was created from and
+# that are over an hour old, so a system another launch just chose stays.
+# A launch renews its root again once its container exists: had the system
+# been collected in between, that fails and the next launch rebuilds.
 ensure_system() {
   local system="$1" drv="$2" root="/nix/var/nix/gcroots/agent/${1##*/}" cache err used name rc=0
   local -a keep=()
@@ -249,20 +249,9 @@ ensure_system() {
     tail -n 5 <<<"$err" >&2
     rc=1
   else
-    # shellcheck disable=SC2016 # expanded inside the builder container
     tar -C "$cache" -c . \
       | docker run --rm -i --log-driver none -v agent-nix:/nix "$AGENT_NIX_IMAGE" \
-        sh -c 'system="$1" root="$2" drv="$3"; shift 3
-          mkdir -p "${root%/*}" /tmp/drv && tar -x -C /tmp/drv || exit 1
-          # Age is read as each root is removed, so one renewed meanwhile stays.
-          stale="$(find "${root%/*}" -mindepth 1 -mmin +60 "$@" -print -delete)"
-          nix --extra-experimental-features nix-command copy --no-check-sigs --from file:///tmp/drv "$drv" \
-            && nix-store --realise --add-root "$root" "$drv" >/dev/null && test -e "$system/bin/init"
-          rc=$?
-          # Collected after the build, which reuses what the dropped systems
-          # shared with this one; after a failed one too, to make room.
-          [ -z "$stale" ] || nix-store --gc >/dev/null 2>&1
-          exit "$rc"' \
+        sh -c "$(<"$AGENT_BUILDER")" \
         _ "$system" "$root" "$drv" "${keep[@]}" >&2 || rc=$?
   fi
   rm -rf "$cache"

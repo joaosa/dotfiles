@@ -42,6 +42,7 @@ let
       AGENT_ORGS_SUBDIR=${lib.escapeShellArg orgsSubdir}
       AGENT_PROFILE_NAMES=(${lib.escapeShellArgs (lib.attrNames profiles)})
       AGENT_NIX_IMAGE=${lib.escapeShellArg nixImage}
+      AGENT_BUILDER=${./agent-build.sh}
       AGENT_SPEC=${writeText "agent-systems.json" (builtins.toJSON systems)}
       declare -A AGENT_PROFILES=(${
         lib.concatStringsSep " " (

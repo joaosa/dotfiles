@@ -183,13 +183,17 @@
                   pkgs.jq
                   pkgs.python3
                   pkgs.shellcheck
+                  pkgs.util-linux
                   pkgs.zsh
                 ];
               }
               ''
-                shellcheck ${./nix/packages/agent-test.sh} ${./config/agent-devcontainer/session.sh}
+                shellcheck ${./nix/packages/agent-test.sh} ${./nix/packages/agent-scripts-test.sh} \
+                  ${./nix/packages/agent-build.sh} ${./config/agent-devcontainer/session.sh}
                 zsh -n ${agent}/share/zsh/site-functions/_agent
                 bash ${./nix/packages/agent-test.sh} ${lib.getExe agent}
+                bash ${./nix/packages/agent-scripts-test.sh} ${./nix/packages/agent-build.sh} \
+                  ${./config/agent-devcontainer/session.sh}
                 touch $out
               '';
         }
