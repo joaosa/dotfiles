@@ -297,9 +297,9 @@ how containers get newer ones.
 Fleet applies an outbound domain allowlist, and additionally admits GitHub's
 published web/api/git IP ranges so SSH pushes through the forwarded agent do
 not depend on a DNS snapshot of `github.com`. Both profiles' lists are defined
-once in [`nix/container/profiles.nix`](./nix/container/profiles.nix) — currently
-identical, since fleet's Serena launch pulled PyPI into the shared base; audit
-is where ecosystems fleet has no use for would go. Each list is part of its
+once in [`nix/container/profiles.nix`](./nix/container/profiles.nix). Audit's
+is fleet's plus `platform.claude.com`, which an interactive Claude login goes
+through; fleet sessions carry a token instead. Each list is part of its
 profile's system. The root entrypoint arms the firewall before any session
 runs. DNS goes
 through a local `dnsmasq` that forwards only allowlisted names (and their
@@ -371,9 +371,8 @@ reads it from a root-owned file the agent cannot rewrite.
 
 Per-profile settings (allowlist, environment, bound files, extra `docker run`
 arguments) live in [`nix/container/profiles.nix`](./nix/container/profiles.nix).
-The containers' Node version follows
-[`nix/packages/nodejs-bin.nix`](./nix/packages/nodejs-bin.nix) and their Go
-version [`nix/packages/go.nix`](./nix/packages/go.nix), as on the host.
+The containers' Node is nixpkgs' `nodejs_24` and their Go version follows
+[`nix/packages/go.nix`](./nix/packages/go.nix), as on the host.
 Use `make switch` to install updates. The `agent` wrapper is the only
 entry point; a bare `devc` is a guard that refuses to run
 so upstream's unsafe `up` / `template` / `self-install` / `update` subcommands
