@@ -11,11 +11,12 @@ cache="$(mktemp -d)" && list="$(mktemp)" && mkdir -p "$roots" && tar -x -C "$cac
 # Each is set aside before its age is read, so one a launch renews meanwhile
 # is a new file this never touches, and one renewed just before is put back.
 # Aside is still under gcroots, where it keeps rooting its system; what an
-# interrupted sweep left there goes back first, to be judged again.
+# interrupted sweep left there goes back first, to be judged again. Such a
+# directory is removed only once empty: it may be another builder's, in use.
 for left in "$roots".sweep.*; do
   [ -d "$left" ] || continue
   find "$left" -mindepth 1 -exec mv -n {} "$roots/" \;
-  rm -rf "$left"
+  rmdir "$left" 2>/dev/null
 done
 aside="$(mktemp -d "$roots.sweep.XXXXXX")" || exit 1
 swept=""
@@ -26,7 +27,7 @@ while read -r stale; do
     rm -f "$aside/${stale##*/}"
     swept=1
   else
-    mv -n "$aside/${stale##*/}" "$roots/"
+    mv -n "$aside/${stale##*/}" "$roots/" 2>/dev/null
   fi
 done <"$list"
 rm -rf "$aside"
