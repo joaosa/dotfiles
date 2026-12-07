@@ -40,8 +40,10 @@ in
   pkgs.cargo-outdated
   pkgs.cargo-vet
   pkgs.chafa
-  # claude-code and codex are installed via npm for faster upstream cadence;
-  # add them here (pkgs.claude-code, pkgs.codex) to install them via Nix instead.
+  # The same pinned agents on the Mac and in the containers; they move with
+  # flake.lock, not with npm.
+  pkgs.claude-code
+  pkgs.codex
   pkgs.coreutils
   # g-prefixed coreutils (gls, gdate, ...) for scripts that expect the
   # Homebrew-style names; the unprefixed GNU tools above already come first

@@ -26,11 +26,7 @@ in
     homeDirectory = homeDir;
     stateVersion = "25.11";
 
-    # Pinned and read-only here, where the host takes them from npm: nothing
-    # in the container can replace the agent binaries.
     packages = [
-      pkgs.claude-code
-      pkgs.codex
       # The linker Rust and cgo drive, cmp, diff, tar, the pager and
       # ssh-keygen: macOS has its own.
       pkgs.gcc

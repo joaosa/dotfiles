@@ -106,10 +106,12 @@ asking if the agent needs to see them.
 ### Tool Ownership Exceptions
 
 `node` and `npm` are Nix-managed, while global npm packages install into
-`~/.local` through the Home Manager-managed `.npmrc`. `claude` and `codex` are
-intentionally installed with npm for now because their upstream CLIs move faster
-than nixpkgs; add `pkgs.claude-code` / `pkgs.codex` to `nix/packages.nix` to
-install them via Nix instead.
+`~/.local` through the Home Manager-managed `.npmrc`. `claude` and `codex` come
+from nixpkgs (`nix/packages.nix`), so the Mac and the agent containers run the
+same versions and both move with `flake.lock`. `~/.local/bin` is first on
+`PATH`: a copy installed there with `npm install -g` shadows the pinned one
+until it is removed with `npm uninstall -g @anthropic-ai/claude-code
+@openai/codex`.
 
 Project-local Rust CLIs are intentionally managed by their own dev symlink flow
 rather than Cargo's install registry or this flake. Those symlinks live in
