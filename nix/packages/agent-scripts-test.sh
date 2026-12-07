@@ -119,6 +119,19 @@ REAL_MV="$(command -v mv)" build 0
 rm "$stubs/mv"
 [[ -L "$roots.sweep.left/stuck" ]] || fail "a root that could not be restored was deleted"
 
+# Nor is one lost that was renewed during the sweep and cannot be put back.
+reset
+old renewed
+stub find 'out="$(command -p find "$@")"; rc=$?
+[[ "$*" != *"-mmin +60 !"* || -z "$out" ]] || for root in $out; do ln -sfn "$(readlink "$root")" "$root"; done
+printf "%s" "${out:+$out
+}"; exit "$rc"'
+stub mv '[[ "$1" != -n ]] || exit 1; exec "$REAL_MV" "$@"'
+REAL_MV="$(command -v mv)" build 0 ! -name none
+rm "$stubs/find" "$stubs/mv"
+[[ -n "$(find "$state/gcroots" -path '*.sweep.*/renewed')" ]] || fail "a renewed root that could not be put back was deleted"
+[[ "$(calls)" == "nix-copy realise " ]] || fail "an unrestored root still caused a collection: $(calls)"
+
 # The session. Its two fixed container paths are pointed into the sandbox.
 fake="$work/system"
 home="$work/home"

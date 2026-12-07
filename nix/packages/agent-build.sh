@@ -13,15 +13,19 @@ cache="$(mktemp -d)" && list="$(mktemp)" && mkdir -p "$roots" && tar -x -C "$cac
 # Aside is still under gcroots, where it keeps rooting its system; what an
 # interrupted sweep left there goes back first, to be judged again. Builders
 # run one at a time (ensure_system), so such a directory is never in use.
+
+# settle <dir>: of what stayed set aside, a duplicate of a root recreated
+# since goes; one that failed to move back keeps rooting its system there.
+settle() {
+  for kept in "$1"/*; do
+    [ ! -L "$roots/${kept##*/}" ] || rm -f "$kept"
+  done
+  rmdir "$1" 2>/dev/null
+}
 for left in "$roots".sweep.*; do
   [ -d "$left" ] || continue
   find "$left" -mindepth 1 -exec mv -n {} "$roots/" \;
-  # Whatever stayed is a duplicate of a root recreated since, or failed to
-  # move: only the duplicate goes, and the directory once it is empty.
-  for kept in "$left"/*; do
-    [ ! -L "$roots/${kept##*/}" ] || rm -f "$kept"
-  done
-  rmdir "$left" 2>/dev/null
+  settle "$left"
 done
 aside="$(mktemp -d "$roots.sweep.XXXXXX")" || exit 1
 swept=""
@@ -35,7 +39,7 @@ while read -r stale; do
     mv -n "$aside/${stale##*/}" "$roots/" 2>/dev/null
   fi
 done <"$list"
-rm -rf "$aside"
+settle "$aside"
 
 nix --extra-experimental-features nix-command copy --no-check-sigs --from "file://$cache" "$drv" \
   && nix-store --realise --add-root "$root" "$drv" >/dev/null && test -e "$system/bin/init"
