@@ -210,7 +210,7 @@ root_system() {
 # A launch renews its root again once its container exists: had the system
 # been collected in between, that fails and the next launch rebuilds.
 ensure_system() {
-  local system="$1" drv="$2" root="/nix/var/nix/gcroots/agent/${1##*/}" cache err used name rc=0 waited=0
+  local system="$1" drv="$2" root="/nix/var/nix/gcroots/agent/${1##*/}" cache err used name rc=0 waited=0 retried=0
   local -a keep=()
   root_system "$system" && return 0
 
@@ -227,15 +227,19 @@ ensure_system() {
   else
     # One builder at a time in a VM, by the name Docker keeps unique, so one
     # build's sweep and collection never overlap another's. Docker's own 125
-    # while that name is taken means wait; a build takes minutes.
+    # while that name is taken means wait, as a build takes minutes; with the
+    # name free again it is tried once more, in case that build just ended.
     while :; do
       rc=0
       tar -C "$cache" -c . \
         | docker run --rm -i --name agent-nix-builder --log-driver none -v agent-nix:/nix "$AGENT_NIX_IMAGE" \
           sh -c "$(<"$AGENT_BUILDER")" \
           _ "$system" "$root" "$drv" "${keep[@]}" >&2 || rc=$?
-      ((rc == 125 && waited < 1800)) \
-        && [[ -n "$(docker ps -aq --filter 'name=^agent-nix-builder$' 2>/dev/null)" ]] || break
+      ((rc == 125 && waited < 1800)) || break
+      if [[ -z "$(docker ps -aq --filter 'name=^agent-nix-builder$' 2>/dev/null)" ]]; then
+        ((retried++ == 0)) || break
+        continue
+      fi
       ((waited)) || echo "Another build is running in the $VM VM; waiting for it." >&2
       sleep 3
       waited=$((waited + 3))

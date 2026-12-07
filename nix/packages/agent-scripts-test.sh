@@ -110,6 +110,15 @@ ln -s "$work/store/twice" "$roots/twice"
 build 0
 [[ -L "$roots/twice" && ! -e "$roots.sweep.left" ]] || fail "a duplicate set-aside root was kept"
 
+# A set-aside root that cannot be moved back keeps rooting its system.
+reset
+mkdir "$roots.sweep.left"
+ln -s "$work/store/stuck" "$roots.sweep.left/stuck"
+stub mv '[[ "$1" != -n ]] || exit 1; exec "$REAL_MV" "$@"'
+REAL_MV="$(command -v mv)" build 0
+rm "$stubs/mv"
+[[ -L "$roots.sweep.left/stuck" ]] || fail "a root that could not be restored was deleted"
+
 # The session. Its two fixed container paths are pointed into the sandbox.
 fake="$work/system"
 home="$work/home"

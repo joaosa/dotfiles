@@ -16,7 +16,12 @@ cache="$(mktemp -d)" && list="$(mktemp)" && mkdir -p "$roots" && tar -x -C "$cac
 for left in "$roots".sweep.*; do
   [ -d "$left" ] || continue
   find "$left" -mindepth 1 -exec mv -n {} "$roots/" \;
-  rm -rf "$left"
+  # Whatever stayed is a duplicate of a root recreated since, or failed to
+  # move: only the duplicate goes, and the directory once it is empty.
+  for kept in "$left"/*; do
+    [ ! -L "$roots/${kept##*/}" ] || rm -f "$kept"
+  done
+  rmdir "$left" 2>/dev/null
 done
 aside="$(mktemp -d "$roots.sweep.XXXXXX")" || exit 1
 swept=""
