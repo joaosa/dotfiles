@@ -108,10 +108,10 @@ asking if the agent needs to see them.
 `node` and `npm` are Nix-managed, while global npm packages install into
 `~/.local` through the Home Manager-managed `.npmrc`. `claude` and `codex` come
 from nixpkgs (`nix/packages.nix`), so the Mac and the agent containers run the
-same versions and both move with `flake.lock`. `~/.local/bin` is first on
-`PATH`: a copy installed there with `npm install -g` shadows the pinned one
-until it is removed with `npm uninstall -g @anthropic-ai/claude-code
-@openai/codex`.
+same versions and both move with `flake.lock`. Interactive zsh puts the Nix
+profile first on `PATH`, so it runs the pinned ones; elsewhere `~/.local/bin`
+comes first, where a copy left by `npm install -g` would still be picked.
+Remove those with `npm uninstall -g @anthropic-ai/claude-code @openai/codex`.
 
 Project-local Rust CLIs are intentionally managed by their own dev symlink flow
 rather than Cargo's install registry or this flake. Those symlinks live in

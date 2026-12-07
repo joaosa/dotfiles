@@ -5,25 +5,31 @@
 system="$1" root="$2" drv="$3"
 shift 3
 roots="${root%/*}"
-state="${roots%/*/*}"
-cache="$(mktemp -d)" && mkdir -p "$roots" && tar -x -C "$cache" || exit 1
+cache="$(mktemp -d)" && list="$(mktemp)" && mkdir -p "$roots" && tar -x -C "$cache" || exit 1
 
 # Drop the roots no container was created from and that are over an hour old.
 # Each is set aside before its age is read, so one a launch renews meanwhile
 # is a new file this never touches, and one renewed just before is put back.
-find "$state" -maxdepth 1 -name 'agent-sweep.*' -mmin +60 -exec rm -rf {} +
-aside="$(mktemp -d "$state/agent-sweep.XXXXXX")" || exit 1
+# Aside is still under gcroots, where it keeps rooting its system; what an
+# interrupted sweep left there goes back first, to be judged again.
+for left in "$roots".sweep.*; do
+  [ -d "$left" ] || continue
+  find "$left" -mindepth 1 -exec mv -n {} "$roots/" \;
+  rm -rf "$left"
+done
+aside="$(mktemp -d "$roots.sweep.XXXXXX")" || exit 1
 swept=""
-find "$roots" -mindepth 1 -mmin +60 "$@" >"$aside.list"
+find "$roots" -mindepth 1 -mmin +60 "$@" >"$list"
 while read -r stale; do
   mv "$stale" "$aside/" 2>/dev/null || continue
   if [ -n "$(find "$aside/${stale##*/}" -mmin +60)" ]; then
+    rm -f "$aside/${stale##*/}"
     swept=1
   else
     mv -n "$aside/${stale##*/}" "$roots/"
   fi
-done <"$aside.list"
-rm -rf "$aside" "$aside.list"
+done <"$list"
+rm -rf "$aside"
 
 nix --extra-experimental-features nix-command copy --no-check-sigs --from "file://$cache" "$drv" \
   && nix-store --realise --add-root "$root" "$drv" >/dev/null && test -e "$system/bin/init"

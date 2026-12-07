@@ -65,7 +65,7 @@ build 0 ! -name in-use
 [[ "$(calls)" == "nix-copy realise gc " ]] || fail "sweeping build ran: $(calls)"
 [[ ! -e "$roots/dropped" && ! -L "$roots/dropped" ]] || fail "a stale root survived"
 [[ -L "$roots/in-use" ]] || fail "a root in use was dropped"
-[[ -z "$(find "$state" -maxdepth 1 -name 'agent-sweep.*')" ]] || fail "the sweep left its directory"
+[[ -z "$(find "$state/gcroots" -maxdepth 1 -name 'agent.sweep.*')" ]] || fail "the sweep left its directory"
 
 # A failed build still collects what it dropped, and reports the failure.
 reset
@@ -90,12 +90,17 @@ rm "$stubs/find"
 [[ -L "$roots/renewed" ]] || fail "a root renewed during the sweep was dropped"
 [[ "$(calls)" == "nix-copy realise " ]] || fail "a renewed root still caused a collection: $(calls)"
 
-# An abandoned sweep directory is cleared once it is old.
+# What an interrupted sweep had set aside is judged again: a renewed root
+# returns, a stale one is dropped, and a set-aside root still roots its
+# system, so the sweep's directory sits under gcroots.
 reset
-mkdir "$state/agent-sweep.abandoned" "$state/agent-sweep.recent"
-touch -d '2 hours ago' "$state/agent-sweep.abandoned"
+mkdir "$roots.sweep.left"
+ln -s "$work/store/renewed" "$roots.sweep.left/renewed"
+ln -s "$work/store/dropped" "$roots.sweep.left/dropped"
+touch -h -d '2 hours ago' "$roots.sweep.left/dropped"
 build 0
-[[ ! -e "$state/agent-sweep.abandoned" && -d "$state/agent-sweep.recent" ]] || fail "sweep directories were not aged out"
+[[ -L "$roots/renewed" && ! -L "$roots/dropped" && ! -e "$roots.sweep.left" ]] || fail "an interrupted sweep was not recovered"
+[[ "$(calls)" == "nix-copy realise gc " ]] || fail "recovering a sweep ran: $(calls)"
 
 # The session. Its two fixed container paths are pointed into the sandbox.
 fake="$work/system"

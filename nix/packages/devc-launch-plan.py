@@ -75,10 +75,12 @@ def main() -> int:
     try:
         with open(sys.argv[1], encoding="utf-8") as file:
             fields = plan(json.load(file), *sys.argv[2:])
+        output = "".join(field + "\0" for field in fields).encode()
     except (OSError, KeyError, TypeError, ValueError) as error:
         print(f"no usable pinned system for the {sys.argv[2]} profile: {error!r}", file=sys.stderr)
         return 1
-    sys.stdout.write("".join(field + "\0" for field in fields))
+    # Bytes, so the caller's locale cannot re-encode the NUL-separated fields.
+    sys.stdout.buffer.write(output)
     return 0
 
 
