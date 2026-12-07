@@ -26,11 +26,11 @@ let
   # Digest from the release's .sha256 file; it follows nixpkgs' version.
   wasmStd =
     assert lib.assertMsg (
-      version == "1.99.0"
+      version == "1.99.1"
     ) "rust-toolchain.nix: nixpkgs' prebuilt Rust is now ${version}; update the wasm digest.";
     fetchurl {
       url = "https://static.rust-lang.org/dist/rust-std-${version}-wasm32-unknown-unknown.tar.xz";
-      sha256 = "b760b0c9b08a6843c05de0098bd6802e23178ff473c4715ae57c1d679125bf22";
+      sha256 = "5f628f857dd00a8aa3fcac2e275665d2782066a5795274ed124c5b560f46423c";
     };
 in
 stdenv.mkDerivation {

@@ -6,7 +6,7 @@
 # Host-only tools: container and VM drivers, hardware and account clients.
 # The Linux agent containers get packages.nix without these.
 let
-  nodejs = pkgs.callPackage ./packages/nodejs-bin.nix { };
+  nodejs = pkgs.nodejs_24;
 in
 [
   pkgs._1password-cli

@@ -11,7 +11,7 @@
 # tells us to bump it, instead of silently falling back to a different one.
 let
   # One Node for PATH and the Node-based tools.
-  nodejs = pkgs.callPackage ./packages/nodejs-bin.nix { };
+  nodejs = pkgs.nodejs_24;
   # One Go for PATH and the Go tools built against it.
   go = pkgs.callPackage ./packages/go.nix { };
 in
@@ -33,7 +33,7 @@ in
   pkgs.cargo-expand
   pkgs.cargo-geiger
   pkgs.cargo-insta
-  (pkgs.callPackage ./packages/cargo-llvm-cov.nix { })
+  pkgs.cargo-llvm-cov
   pkgs.cargo-machete
   pkgs.cargo-mutants
   pkgs.cargo-nextest
