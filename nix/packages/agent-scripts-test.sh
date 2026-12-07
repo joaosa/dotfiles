@@ -81,11 +81,11 @@ touch "$system/bin/init"
 # lists it, then the renewal lands before the builder sets it aside.
 reset
 old renewed
-stub find 'out="$(command -p find "$@")"; rc=$?
+stub find 'out="$("$REAL_FIND" "$@")"; rc=$?
 [[ "$*" != *"-mindepth 1"* || -z "$out" ]] || for root in $out; do ln -sfn "$(readlink "$root")" "$root"; done
 printf "%s" "${out:+$out
 }"; exit "$rc"'
-RENEWED="$roots/renewed" build 0
+REAL_FIND="$(command -v find)" RENEWED="$roots/renewed" build 0
 rm "$stubs/find"
 [[ -L "$roots/renewed" ]] || fail "a root renewed during the sweep was dropped"
 [[ "$(calls)" == "nix-copy realise " ]] || fail "a renewed root still caused a collection: $(calls)"
@@ -122,12 +122,12 @@ rm "$stubs/mv"
 # Nor is one lost that was renewed during the sweep and cannot be put back.
 reset
 old renewed
-stub find 'out="$(command -p find "$@")"; rc=$?
+stub find 'out="$("$REAL_FIND" "$@")"; rc=$?
 [[ "$*" != *"-mmin +60 !"* || -z "$out" ]] || for root in $out; do ln -sfn "$(readlink "$root")" "$root"; done
 printf "%s" "${out:+$out
 }"; exit "$rc"'
 stub mv '[[ "$1" != -n ]] || exit 1; exec "$REAL_MV" "$@"'
-REAL_MV="$(command -v mv)" build 0 ! -name none
+REAL_FIND="$(command -v find)" REAL_MV="$(command -v mv)" build 0 ! -name none
 rm "$stubs/find" "$stubs/mv"
 [[ -n "$(find "$state/gcroots" -path '*.sweep.*/renewed')" ]] || fail "a renewed root that could not be put back was deleted"
 [[ "$(calls)" == "nix-copy realise " ]] || fail "an unrestored root still caused a collection: $(calls)"
