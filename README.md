@@ -130,10 +130,7 @@ agent fleet [<org>]              # trusted org, main Claude account
 agent fleet --alt [<org>]        # same org, isolated alt-account container
 agent fleet -p <profile> [<org>] # any profile from claudeProfiles
 agent fleet [<org>] -- claude    # run a command instead of a shell
-agent trust [<org>]              # accept reviewed .git hook/config changes
 agent audit [<repo-path-or-url>] # untrusted repo: own VM, isolated logins, strict egress
-agent ls                         # list agent containers
-agent stop [<org> | --all]       # stop an org's containers, or all of them
 agent doctor                     # check the VM, mounts, signing and keychain
 agent --help                     # show usage and examples without starting the VM
 agent help fleet                 # command-specific help; agent fleet --help also works
@@ -149,10 +146,21 @@ including the default current directory, must already be a checkout under
 Help works without the host container tools installed. Launches check for the
 required host tools before starting the VM; a missing tool names the command
 to install or add to `PATH`. `agent doctor` also reports these dependencies.
-Docker connection failures are errors, including when listing or stopping
-containers. `doctor` checks the default Colima profile, and the audit profile
-when its VM is running, and reports failed VM probes without treating them as
-successful checks. `agent ls` and `agent stop --all` cover both VMs.
+Docker connection failures are errors. `doctor` checks the default Colima
+profile, and the audit profile when its VM is running, and reports failed VM
+probes without treating them as successful checks.
+
+Containers are listed and stopped with Docker itself. Agent containers carry
+the `agent.devcontainer.profile` label, fleet ones also
+`agent.devcontainer.org=<org>`, and each VM has its own socket:
+
+```bash
+fleet=unix://$HOME/.colima/default/docker.sock
+audit=unix://$HOME/.colima/audit/docker.sock
+docker -H $fleet ps -a --filter label=agent.devcontainer.profile
+docker -H $fleet stop $(docker -H $fleet ps -q --filter label=agent.devcontainer.org=<org>)
+docker -H $audit ps -a --filter label=agent.devcontainer.profile
+```
 
 Resume work from the same repository and Claude profile:
 
@@ -207,12 +215,15 @@ a `.git` — hooks, exec-capable config such as `core.fsmonitor`, a `commondir`
 redirect — runs under host Git as you. Mounts cannot prevent that while the
 agent can still commit, so `agent fleet` detects it instead: before launch and
 when the container shell exits, it compares each repository's executable Git
-state against a baseline and warns until you inspect and run
-`agent trust <org>`. Changes you make yourself, such as
-`pre-commit install`, need the same acceptance. The container outlives the
-shell, so anything still running in it (a backgrounded agent, a second
-`agent fleet` shell) can write after the exit check; `agent fleet` warns when
-Claude or Codex is still running there, and `agent stop` ends it. Host Git run
+state against a baseline, lists what changed and, on a terminal, asks whether
+to accept it; inspect the listed hooks and config before answering `y`.
+Anything else, including input typed before the question, declines, and the
+warning returns on the next launch. Without a terminal it only warns. Changes
+you make yourself, such as `pre-commit install`, need the same acceptance. The
+container outlives the shell, so anything still running in it (a backgrounded
+agent, a second `agent fleet` shell) can write after the exit check; when
+Claude or Codex is still running there, `agent fleet` does not ask on exit,
+warns, and prints the `docker stop` command that ends it. Host Git run
 meanwhile, including from an IDE or prompt, is not covered.
 Its `main` and `alt` Claude profiles use different containers and named volumes,
 so credentials, onboarding state, and histories stay isolated. `main` remains

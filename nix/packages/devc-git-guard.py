@@ -10,6 +10,7 @@ import re
 import stat
 import subprocess
 import sys
+import termios
 from pathlib import Path
 
 # Local config keys that cannot run code; anything else new is flagged, so
@@ -137,10 +138,32 @@ def findings(before: dict[str, dict], after: dict[str, dict]) -> list[str]:
     return found
 
 
+def record(state: Path, current: dict[str, dict]) -> None:
+    state.parent.mkdir(parents=True, exist_ok=True)
+    tmp = state.with_suffix(".tmp")
+    tmp.write_text(
+        json.dumps(current, indent=1, sort_keys=True) + "\n", encoding="utf-8"
+    )
+    tmp.replace(state)
+
+
+def confirmed() -> bool:
+    """Ask on the controlling terminal. Input queued before the question, such
+    as type-ahead or a terminal's reply to the last session, cannot answer it."""
+    try:
+        # Unbuffered: a terminal cannot seek, which buffered read-write needs.
+        with open("/dev/tty", "r+b", buffering=0) as tty:
+            termios.tcflush(tty.fileno(), termios.TCIFLUSH)
+            tty.write(b"Inspected, and yours? Accept them as the new baseline [y/N] ")
+            return tty.readline().strip().lower() in {b"y", b"yes"}
+    except (OSError, termios.error):
+        return False
+
+
 def main() -> int:
-    if len(sys.argv) != 4 or sys.argv[1] not in {"check", "accept"}:
+    if len(sys.argv) != 4 or sys.argv[1] not in {"check", "review"}:
         print(
-            "usage: devc-git-guard check|accept <org-dir> <state-file>", file=sys.stderr
+            "usage: devc-git-guard check|review <org-dir> <state-file>", file=sys.stderr
         )
         return 2
     action, org, state = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3])
@@ -150,13 +173,8 @@ def main() -> int:
         if kind(state) not in {"missing", "file"}:
             raise ValueError(f"refusing non-regular state file: {state}")
         current = snapshot(org)
-        if action == "accept" or kind(state) == "missing":
-            state.parent.mkdir(parents=True, exist_ok=True)
-            tmp = state.with_suffix(".tmp")
-            tmp.write_text(
-                json.dumps(current, indent=1, sort_keys=True) + "\n", encoding="utf-8"
-            )
-            tmp.replace(state)
+        if kind(state) == "missing":
+            record(state, current)
             print(f"devc-git-guard: baseline recorded for {org}", file=sys.stderr)
             return 0
         found = findings(json.loads(state.read_text(encoding="utf-8")), current)
@@ -173,7 +191,25 @@ def main() -> int:
     )
     for line in found:
         print(f"  - {line}", file=sys.stderr)
-    return 1
+    if action == "check":
+        return 1
+    # Only a person at a terminal can accept, and what is recorded is the state
+    # listed above, so a change made while they decide is flagged again.
+    if not (sys.stdin.isatty() and sys.stderr.isatty()):
+        print(
+            "Launch agent fleet from a terminal to accept them.", file=sys.stderr
+        )
+        return 1
+    if not confirmed():
+        print("Not accepted; agent fleet asks again next time.", file=sys.stderr)
+        return 1
+    try:
+        record(state, current)
+    except OSError as error:
+        print(f"devc-git-guard: {error}", file=sys.stderr)
+        return 2
+    print(f"devc-git-guard: baseline recorded for {org}", file=sys.stderr)
+    return 0
 
 
 if __name__ == "__main__":

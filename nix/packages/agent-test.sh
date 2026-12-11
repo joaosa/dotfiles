@@ -73,7 +73,6 @@ stub docker 'echo "docker $* | token=${CLAUDE_CODE_OAUTH_TOKEN:-none} account=${
 [[ -n "${DOCKER_DOWN:-}" && "${DOCKER_HOST:-}" == *"/$DOCKER_DOWN/"* ]] && exit 1
 case "$1" in
   info) exit "${DOCKER_INFO_RC:-0}" ;;
-  stop) exit "${DOCKER_STOP_RC:-0}" ;;
   start) exit "${DOCKER_START_RC:-0}" ;;
   rm) exit "${DOCKER_RM_RC:-0}" ;;
   ps)
@@ -178,7 +177,11 @@ expect 1 "invalid Claude profile" -- fleet -p 'a b' acme
 expect 1 "org must be one safe path component: ../x" -- fleet ../x
 expect 1 "no safe org directory" -- fleet missing
 expect 1 "no org given" -- fleet
-expect 1 "usage: agent trust" -- trust a b
+# Former subcommands are unknown now.
+for gone in trust ls stop; do
+  expect 1 "usage: agent fleet" -- "$gone"
+  [[ "$out" != *"agent $gone"* ]] || fail "usage still names $gone"
+done
 expect 1 "usage: agent audit" -- audit a b
 expect 1 "usage: agent audit" -- audit --bogus
 expect 1 "no safe directory" -- audit "$HOME/nope"
@@ -190,8 +193,6 @@ has "agent audit <url>"
 expect 1 "shares only ~/sandbox/audit" -- audit "$org/repo"
 [[ ! -s "$log" ]] || fail "refused audit target invoked host tools"
 CWD="$org/repo" expect 1 "shares only ~/sandbox/audit" -- audit
-expect 1 "usage: agent stop" -- stop a b
-expect 1 "no org given" -- stop
 
 # Help does not start the VM, read credentials or invoke host tools.
 for option in --help -h help; do
@@ -199,7 +200,7 @@ for option in --help -h help; do
   has "agent fleet -- codex"
   [[ ! -s "$log" ]] || fail "help invoked host tools"
 done
-for subcommand in fleet audit trust ls stop doctor; do
+for subcommand in fleet audit doctor; do
   for option in --help -h; do
     expect 0 "usage: agent $subcommand" -- "$subcommand" "$option"
     [[ ! -s "$log" ]] || fail "$subcommand help invoked host tools"
@@ -222,10 +223,6 @@ for tool in colima docker nix ssh-add; do
   if [[ "$tool" != ssh-add ]]; then
     PATH="$stubs" expect 1 "required command not found on PATH: $tool" -- audit "$audited"
     [[ ! -s "$log" ]] || fail "missing $tool allowed audit side effects"
-  fi
-  if [[ "$tool" == docker ]]; then
-    PATH="$stubs" expect 1 "required command not found on PATH: docker" -- ls
-    PATH="$stubs" expect 1 "required command not found on PATH: docker" -- stop --all
   fi
   mv "$stubs/$tool.disabled" "$stubs/$tool"
 done
@@ -423,9 +420,9 @@ not_called "docker exec"
 expect 0 "Building this system in the default VM" -- fleet acme
 
 # Agents left running after the shell exits.
-DOCKER_PS=c1 DOCKER_SPEC="$fleet_id" DOCKER_SYSTEM="$fleet_system" DOCKER_TOP="node /usr/local/bin/claude" expect 0 "agent stop acme" -- fleet acme
+DOCKER_PS=c1 DOCKER_SPEC="$fleet_id" DOCKER_SYSTEM="$fleet_system" DOCKER_TOP="node /usr/local/bin/claude" expect 0 "Stop it with: docker -H unix://$HOME/.colima/default/docker.sock stop c1" -- fleet acme
 DOCKER_PS=c1 DOCKER_SPEC="$fleet_id" DOCKER_SYSTEM="$fleet_system" DOCKER_TOP="zsh" expect 0 "" -- fleet acme
-[[ "$out" != *"agent stop"* ]] || fail "warned about agents with none running"
+[[ "$out" != *"Stop it with"* ]] || fail "warned about agents with none running"
 
 # Audit: no credentials or agent forwarding; defaults to the current directory.
 rm -f "$HOME/.system-built"
@@ -469,57 +466,59 @@ not_called "colima start"
 not_called "docker run"
 touch "$HOME/.colima/audit/colima.yaml"
 
-# Trust, ls and stop.
-CWD="$org/repo" expect 0 "" -- trust
-[[ -f "$HOME/.local/state/agent-devcontainer/git-guard/acme.json" ]] || fail "trust wrote no baseline"
-expect 0 "" -- ls
-called "docker ps -a --filter label=agent.devcontainer.profile --format"
-not_called "$audit_host"
-[[ "$out" != *"audit VM:"* ]] || fail "ls listed a stopped audit VM"
-AUDIT_VM_STATUS=Running expect 0 "audit VM:" -- ls
-called "$default_host"
-called "$audit_host"
-# A stopped default VM must not hide the audit one, and an unknown state is an error.
-VM_STATUS=Stopped AUDIT_VM_STATUS=Running expect 0 "default VM not running" -- ls
-has "audit VM:"
-not_called "$default_host"
-called "$audit_host"
-COLIMA_LIST_RC=1 expect 1 "could not query the default Colima VM" -- ls
-not_called "docker ps"
-# A failing default daemon is reported without hiding the audit VM.
-AUDIT_VM_STATUS=Running DOCKER_DOWN=default expect 1 "could not list containers in the default VM" -- ls
-has "audit VM:"
-called "docker ps -a --filter label=agent.devcontainer.profile --format table {{.ID}}"
-called "$audit_host"
-DOCKER_PS=c1 CWD="$org/repo" expect 0 "stopped 1" -- stop
-called "--filter label=agent.devcontainer.org=acme"
-called "docker stop c1"
-DOCKER_PS=$'c1\nc2' expect 0 "stopped 2" -- stop --all
-called "docker stop c1 c2"
-not_called "$audit_host"
-# --all reaches a running audit VM; an org only has fleet containers.
-DOCKER_PS=c1 AUDIT_VM_STATUS=Running expect 0 "stopped 2" -- stop --all
-called "docker stop c1 | token=none account=none $audit_host"
-DOCKER_PS=c1 AUDIT_VM_STATUS=Running expect 0 "stopped 1" -- stop acme
-not_called "$audit_host"
-DOCKER_PS=c1 VM_STATUS=Stopped AUDIT_VM_STATUS=Running expect 0 "stopped 1" -- stop --all
-called "docker stop c1 | token=none account=none $audit_host"
-not_called "$default_host"
-DOCKER_PS=c1 COLIMA_LIST_RC=1 expect 1 "could not query the default Colima VM" -- stop --all
-not_called "docker stop"
-DOCKER_PS=c1 AUDIT_VM_STATUS=Running DOCKER_DOWN=default expect 1 "could not list containers in the default VM" -- stop --all
-called "docker stop c1 | token=none account=none $audit_host"
-has "stopped 1"
-expect 0 "no agent containers" -- stop acme
+# Git guard: fleet lists executable .git changes, and only an answer typed at
+# a terminal after the question accepts them.
+# on_tty <answers> <agent args...>: run agent on a terminal from the repo,
+# with y typed ahead, answering each question with the next comma-separated line.
+on_tty() {
+  : >"$log"
+  out="$(cd "$org/repo" && python3 -c 'import os, pty, sys
+answers = sys.argv[1].split(",")
+pid, fd = pty.fork()
+if pid == 0:
+    os.execv(sys.argv[2], sys.argv[2:])
+os.write(fd, b"y\n")
+seen, asked = b"", 0
+while True:
+    try:
+        chunk = os.read(fd, 4096)
+    except OSError:
+        break
+    if not chunk:
+        break
+    seen += chunk
+    if seen.count(b"[y/N] ") > asked:
+        os.write(fd, (answers[asked] if asked < len(answers) else "").encode() + b"\n")
+        asked += 1
+os.waitpid(pid, 0)
+sys.stdout.write(seen.decode(errors="replace"))' "$@" 2>&1)" || fail "agent on a terminal failed: $out"
+}
+questions() { grep -o '\[y/N\] ' <<<"$out" | wc -l | tr -d ' '; }
+state="$HOME/.local/state/agent-devcontainer/git-guard/acme.json"
+[[ -f "$state" ]] || fail "fleet recorded no baseline"
+printf '#!/bin/sh\n' >"$org/repo/.git/hooks/pre-commit"
+baseline="$(cat "$state")"
+expect 0 "repo: hook pre-commit added" -- fleet acme <<<y
+has "Launch agent fleet from a terminal to accept them."
+[[ "$out" != *"[y/N]"* ]] || fail "asked without a terminal"
+on_tty n "$agent" fleet
+has "Not accepted; agent fleet asks again next time."
+[[ "$(questions)" == 2 ]] || fail "wanted a question at launch and on exit: $out"
+# No question on exit while agents can still write.
+DOCKER_PS=c1 DOCKER_SPEC="$fleet_id" DOCKER_SYSTEM="$fleet_system" DOCKER_TOP="node /usr/local/bin/claude" on_tty n "$agent" fleet
+[[ "$(questions)" == 1 ]] || fail "asked on exit with agents running: $out"
+has "Stop it with: docker -H"
+[[ "$(cat "$state")" == "$baseline" ]] || fail "baseline changed without an accepting answer"
+on_tty yes "$agent" fleet
+has "baseline recorded"
+[[ "$(questions)" == 1 ]] || fail "asked again after accepting: $out"
+[[ "$(cat "$state")" == *pre-commit* ]] || fail "accepting recorded no baseline"
+expect 0 "" -- fleet acme
+[[ "$out" != *"devc-git-guard"* ]] || fail "accepted changes flagged again"
 
 # Transport failures must not look like empty container lists or start a session.
-DOCKER_PS_RC=1 expect 1 "could not list containers" -- stop --all
-not_called "docker stop"
-[[ "$out" != *"no agent containers"* ]] || fail "Docker failure reported as empty list"
-DOCKER_PS_RC=1 expect 1 "could not list containers" -- ls
 DOCKER_PS_RC=1 expect 1 "could not list containers" -- fleet acme
 not_called "docker run"
-DOCKER_PS=c1 DOCKER_STOP_RC=1 expect 1 "could not stop containers" -- stop acme
 DOCKER_INFO_RC=1 expect 1 "Docker daemon unreachable" -- fleet acme
 not_called "ssh-add"
 not_called "security"

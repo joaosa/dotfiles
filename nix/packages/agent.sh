@@ -7,10 +7,7 @@ AGENT_SOCK=/run/host-services/ssh-auth.sock
 AUDIT_ROOT="$HOME/sandbox/audit"
 CODEX_SERVICE=codex-api-key
 FLEET_USAGE="agent fleet [--rebuild] [--alt | -p <profile>] [<org>] [-- <cmd>...]"
-TRUST_USAGE="agent trust [<org>]"
 AUDIT_USAGE="agent audit [<repo-path-or-url>] [-- <cmd>...]"
-LS_USAGE="agent ls"
-STOP_USAGE="agent stop [<org> | --all]"
 DOCTOR_USAGE="agent doctor"
 
 die() {
@@ -20,7 +17,7 @@ die() {
 
 usage() {
   printf 'usage: %s\n' "$FLEET_USAGE"
-  printf '       %s\n' "$TRUST_USAGE" "$AUDIT_USAGE" "$LS_USAGE" "$STOP_USAGE" "$DOCTOR_USAGE"
+  printf '       %s\n' "$AUDIT_USAGE" "$DOCTOR_USAGE"
 }
 
 help() {
@@ -31,6 +28,8 @@ help() {
 Open a trusted org's container, keeping your current repository/subdirectory.
 The org is inferred from ~/$AGENT_ORGS_SUBDIR/<org> when omitted.
 Without a command, open zsh. Pass agent arguments after --.
+On a terminal, fleet asks whether to accept Git hook/config changes it finds
+in the org's checkouts; answer y only for changes you inspected.
 
   --rebuild        Recreate the container; keep logins and history.
   --alt            Select the alt Claude account.
@@ -55,20 +54,6 @@ Example:
   agent audit https://github.com/org/repo -- codex
 EOF
       ;;
-    trust)
-      printf 'usage: %s\n\n' "$TRUST_USAGE"
-      printf '%s\n' "Accept Git hook/config changes you have reviewed for a trusted org." \
-        "The org is inferred from the current directory when omitted."
-      ;;
-    ls)
-      printf 'usage: %s\n\n' "$LS_USAGE"
-      printf '%s\n' "List agent containers, including stopped ones."
-      ;;
-    stop)
-      printf 'usage: %s\n\n' "$STOP_USAGE"
-      printf '%s\n' "Stop an org's containers, or every agent container with --all." \
-        "The org is inferred from the current directory when omitted."
-      ;;
     doctor)
       printf 'usage: %s\n\n' "$DOCTOR_USAGE"
       printf '%s\n' "Check host tools, the VM, mounts, signing and optional keychain items." \
@@ -80,12 +65,9 @@ EOF
 
 fleet   Open a trusted org's container; keep your current directory within it.
 audit   Open an isolated repo container in its own VM; takes a URL.
-trust   Accept reviewed Git hook/config changes for an org.
-ls      List agent containers, including stopped ones.
-stop    Stop an org's containers, or every agent container with --all.
 doctor  Check the VM, mounts, signing setup and optional keychain items.
 
-Fleet, trust and stop infer the org from your current directory when omitted.
+Fleet infers the org from your current directory when omitted.
 Fleet defaults to the main Claude account; --alt or -p selects another profile.
 Use --rebuild to recreate a fleet container while keeping logins and history.
 AGENT_TIMING=1 prints startup phase times.
@@ -100,7 +82,7 @@ Examples (run from a repository):
   agent audit https://github.com/org/repo -- codex
 EOF
       ;;
-    *) die "unknown help command: $1"$'\n'"usage: agent help [fleet|audit|trust|ls|stop|doctor]" ;;
+    *) die "unknown help command: $1"$'\n'"usage: agent help [fleet|audit|doctor]" ;;
   esac
 }
 
@@ -151,14 +133,6 @@ vm_status() {
 
 vm_running() {
   [[ "$(vm_status)" == Running ]]
-}
-
-# For commands that span both VMs: succeed for a running VM, fail for a
-# stopped one, and die when its state is unknown.
-vm_listable() {
-  local status
-  status="$(vm_status)" || die "could not query the $VM Colima VM; run agent doctor"
-  [[ "$status" == Running ]]
 }
 
 # The audit VM must share exactly these host paths, in these modes. Compare
@@ -381,7 +355,7 @@ launch() {
     esac
     [[ "$built" == /nix/store/* ]] || {
       echo "Agents are running in this workspace's container, which predates this launcher and cannot be" \
-        "attached; stop them (agent stop), then launch again." >&2
+        "attached; stop it (docker -H $DOCKER_HOST stop $id), then launch again." >&2
       return 1
     }
     hold=1
@@ -439,32 +413,43 @@ launch() {
 }
 
 # Fleet .git changes run under host Git; detect them before launch and on exit.
+# review also asks, on a terminal, whether to accept them; check only reports.
 git_guard() {
-  local action="$1" org="$2" dir="$3" rc=0
-  "$AGENT_DEVC/libexec/devc-git-guard" "$action" "$dir" "$HOME/.local/state/agent-devcontainer/git-guard/$org.json" || rc=$?
-  ((rc != 1)) || echo "If you made these changes yourself, accept them with: agent trust $org" >&2
-  return "$rc"
+  "$AGENT_DEVC/libexec/devc-git-guard" "$1" "$3" "$HOME/.local/state/agent-devcontainer/git-guard/$2.json"
 }
 
-# The exit check cannot see writes from agents that outlive the shell.
-warn_running_agents() {
-  local org="$1" dir="$2" identity="$3" id listing
-  listing=$(containers "devcontainer.local_folder=$dir" "agent.devcontainer.profile=$identity") \
-    || { echo "could not check for running agents; run agent doctor" >&2; return 0; }
+# Ids of the workspace's containers with agents still at work, which outlive
+# the shell. Fails when that cannot be told.
+agents_left() {
+  local id listing rc
+  listing=$(containers "devcontainer.local_folder=$1" "agent.devcontainer.profile=$2") || return 1
   for id in $listing; do
-    if agents_running "$id"; then
-      echo "Agents are still running in the fleet container; .git changes they make after this check go unseen." >&2
-      echo "Stop it with: agent stop $org" >&2
-    fi
+    rc=0
+    agents_running "$id" || rc=$?
+    case "$rc" in
+      0) printf '%s\n' "$id" ;;
+      1) ;;
+      *) return 1 ;;
+    esac
   done
 }
 
-cmd_trust() {
-  (($# <= 1)) || die "usage: $TRUST_USAGE"
-  local org="${1:-}" dir
-  [[ -n "$org" ]] || org="$(infer_org)"
-  dir="$(fleet_dir "$org")"
-  git_guard accept "$org" "$dir"
+# The exit check: nothing is accepted under agents that can still write, and
+# what they write after it goes unseen.
+exit_guard() {
+  local org="$1" dir="$2" identity="$3" left id
+  left="$(agents_left "$dir" "$identity")" || {
+    echo "could not check for running agents; run agent doctor" >&2
+    git_guard check "$org" "$dir" || true
+    return 0
+  }
+  if [[ -z "$left" ]]; then
+    git_guard review "$org" "$dir" || true
+    return 0
+  fi
+  git_guard check "$org" "$dir" || true
+  echo "Agents are still running in the fleet container; .git changes they make after this check go unseen." >&2
+  for id in $left; do echo "Stop it with: docker -H $DOCKER_HOST stop $id" >&2; done
 }
 
 # One trusted container per org: both agents, per-profile logins, gh auth and the signing agent.
@@ -512,11 +497,10 @@ cmd_fleet() {
   preflight ssh-add
   ssh-add --apple-load-keychain &>/dev/null || true
   ssh-add "$SIGNING_KEY" &>/dev/null || die "could not load signing key: $SIGNING_KEY"
-  git_guard check "$org" "$dir" || true
+  git_guard review "$org" "$dir" || true
   timing "signing and Git guard"
   launch "$dir" fleet "$claude_profile" "$workdir" "${cmd[@]}" || rc=$?
-  git_guard check "$org" "$dir" || true
-  warn_running_agents "$org" "$dir" "$(identity_profile fleet "$claude_profile")"
+  exit_guard "$org" "$dir" "$(identity_profile fleet "$claude_profile")"
   exit "$rc"
 }
 
@@ -555,51 +539,6 @@ cmd_audit() {
   echo "Audit profile: no host AI/API credentials or SSH agent are forwarded." >&2
   echo "Use 'codex login --device-auth' or interactive Claude login inside this isolated container." >&2
   launch "$dir" audit "" /workspace "$@"
-}
-
-cmd_ls() {
-  (($# == 0)) || die "usage: $LS_USAGE"
-  require_commands colima docker
-  local vm rc=0
-  for vm in default audit; do
-    use_vm "$vm"
-    # Each VM is handled on its own, so a stopped or failing one never hides the other.
-    vm_listable || { echo "$vm VM not running" >&2; continue; }
-    [[ "$vm" == default ]] || echo "audit VM:"
-    docker ps -a --filter label=agent.devcontainer.profile \
-      --format 'table {{.ID}}\t{{.Label "agent.devcontainer.profile"}}\t{{.Label "agent.devcontainer.org"}}\t{{.Status}}\t{{.Label "devcontainer.local_folder"}}' \
-      || { echo "could not list containers in the $vm VM; run agent doctor" >&2; rc=1; }
-  done
-  return "$rc"
-}
-
-cmd_stop() {
-  (($# <= 1)) || die "usage: $STOP_USAGE"
-  require_commands colima docker
-  local listing vm total=0 rc=0
-  # Orgs only have fleet containers; --all also covers a running audit VM.
-  local -a ids=() filters=() vms=(default audit)
-  if [[ "${1:-}" != --all ]]; then
-    local org="${1:-}"
-    [[ -n "$org" ]] || org="$(infer_org)"
-    fleet_dir "$org" >/dev/null
-    filters+=("agent.devcontainer.org=$org")
-    vms=(default)
-  fi
-  for vm in "${vms[@]}"; do
-    use_vm "$vm"
-    vm_listable || continue
-    listing=$(containers "${filters[@]}") \
-      || { echo "could not list containers in the $vm VM; run agent doctor" >&2; rc=1; continue; }
-    [[ -n "$listing" ]] || continue
-    mapfile -t ids <<<"$listing"
-    docker stop "${ids[@]}" >/dev/null \
-      || { echo "could not stop containers in the $vm VM; run agent doctor" >&2; rc=1; continue; }
-    total=$((total + ${#ids[@]}))
-  done
-  ((total == 0)) || echo "stopped $total container(s)" >&2
-  ((rc == 0)) || exit 1
-  ((total)) || echo "no agent containers to stop" >&2
 }
 
 # Value of a top-level `key: value` line in colima.yaml.
@@ -705,7 +644,7 @@ shift $(($# > 0))
 # Only a standalone help flag belongs to the launcher. Arguments after --
 # (including --help for Claude or Codex) must reach the container unchanged.
 case "$subcommand" in
-  fleet | trust | audit | ls | stop | doctor)
+  fleet | audit | doctor)
     if (($# == 1)) && [[ "$1" == --help || "$1" == -h ]]; then
       help "$subcommand"
       exit 0
@@ -722,10 +661,7 @@ case "$subcommand" in
     help
     ;;
   fleet) cmd_fleet "$@" ;;
-  trust) cmd_trust "$@" ;;
   audit) cmd_audit "$@" ;;
-  ls) cmd_ls "$@" ;;
-  stop) cmd_stop "$@" ;;
   doctor) cmd_doctor "$@" ;;
   *) usage >&2; exit 1 ;;
 esac

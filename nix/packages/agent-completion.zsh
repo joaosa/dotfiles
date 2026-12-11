@@ -13,9 +13,6 @@ _agent() {
   subcommands=(
     'fleet:shared container for a trusted org'
     'audit:isolated container, in its own VM, for an untrusted repo'
-    'trust:accept reviewed .git changes in an org'
-    'ls:list agent containers'
-    'stop:stop an org'"'"'s containers'
     'doctor:check the VM, host and signing setup'
     'help:show usage and examples'
   )
@@ -28,7 +25,7 @@ _agent() {
   shift words
   ((CURRENT--))
   case "$subcommand" in
-    help) _values 'command' fleet audit trust ls stop doctor ;;
+    help) _values 'command' fleet audit doctor ;;
     fleet)
       _arguments \
         '--rebuild[rebuild the container first]' \
@@ -37,8 +34,6 @@ _agent() {
         '1:org:_agent_orgs' \
         '*::command:_normal'
       ;;
-    trust) _arguments '1:org:_agent_orgs' ;;
-    stop) _arguments '(1)--all[stop every agent container]' '1:org:_agent_orgs' ;;
     audit) _arguments '1:repository:_files -/' '*::command:_normal' ;;
   esac
 }
