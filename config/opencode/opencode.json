@@ -23,8 +23,8 @@
       "command": ["context7-mcp"]
     }
   },
-  "model": "ollama/muse-glimmer:30b-mlx",
-  "small_model": "ollama/qwen3:0.6b",
+  "model": "ollama/muse-glimmer:30b-mxfp8-dflash",
+  "small_model": "ollama/muse-glimmer:30b-mxfp8-dflash",
   "provider": {
     "ollama": {
       "npm": "@ai-sdk/openai-compatible",
@@ -35,8 +35,8 @@
         "chunkTimeout": 120000
       },
       "models": {
-        "muse-glimmer:30b-mlx": {
-          "name": "Muse Glimmer 30B (local MLX)",
+        "muse-glimmer:30b-mxfp8-dflash": {
+          "name": "Muse Glimmer 30B (local MLX, 8-bit)",
           "attachment": true,
           "reasoning": true,
           "temperature": true,
@@ -55,12 +55,23 @@
             ]
           }
         },
-        "qwen3:0.6b": {
-          "name": "Qwen3 0.6B (titles/summaries)",
+        "qwen3.8-flash-next:ud-q4_k_xl": {
+          "name": "Qwen3.8 Flash Next 125B (local, 4-bit)",
           "reasoning": true,
+          "temperature": true,
+          "tool_call": true,
           "limit": {
             "context": 32768,
-            "output": 4096
+            "output": 8192
+          }
+        },
+        "qwen3-coder-next:ud-iq4_xs": {
+          "name": "Qwen3 Coder Next 80B (local, 4-bit)",
+          "temperature": true,
+          "tool_call": true,
+          "limit": {
+            "context": 131072,
+            "output": 16384
           }
         }
       }
