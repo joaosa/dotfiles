@@ -12,6 +12,7 @@ import stat
 import subprocess
 import sys
 import termios
+from collections import Counter
 from pathlib import Path
 
 # Local config keys that cannot run code; anything else new is flagged, so
@@ -124,18 +125,22 @@ def findings(before: dict[str, dict], after: dict[str, dict]) -> list[str]:
     # Removals count too: accepting one drops it, so a later re-addition is new.
     found = []
     for name in sorted(before.keys() | after.keys()):
-        was, now = before.get(name, EMPTY), after.get(name, EMPTY)
+        if name not in after:
+            found.append(f"{name}: removed")
+            continue
+        was, now = before.get(name, EMPTY), after[name]
         if now["gitdir"] != was["gitdir"]:
             found.append(
                 f"{name}: .git is now a {now['gitdir']}, not a {was['gitdir']}"
             )
+        # Counted, since dropping one of a repeated key's values can change it.
+        was_config, now_config = Counter(was["config"]), Counter(now["config"])
         found.extend(
-            f"{name}: {entry}"
-            for entry in sorted(set(now["config"]) - set(was["config"]))
+            f"{name}: {entry}" for entry in sorted((now_config - was_config).elements())
         )
         found.extend(
             f"{name}: removed {entry}"
-            for entry in sorted(set(was["config"]) - set(now["config"]))
+            for entry in sorted((was_config - now_config).elements())
         )
         for hook in sorted(now["hooks"].keys() | was["hooks"].keys()):
             if hook not in now["hooks"]:
@@ -187,15 +192,20 @@ def main() -> int:
             raise ValueError(f"not a directory: {org}")
         if kind(state) not in {"missing", "file"}:
             raise ValueError(f"refusing non-regular state file: {state}")
+        # Read before the scan, so an accept from another terminal meanwhile is
+        # seen by the locked comparison below rather than overwritten.
+        baseline = state.read_bytes() if kind(state) == "file" else None
         current = snapshot(org)
-        if kind(state) == "missing":
+        if baseline is None:
             record(state, current)
             print(f"devc-git-guard: baseline recorded for {org}", file=sys.stderr)
             return 0
-        baseline = state.read_bytes()
         found = findings(json.loads(baseline), current)
     except (ValueError, OSError) as error:
         print(f"devc-git-guard: {error}", file=sys.stderr)
+        return 2
+    except (KeyError, TypeError, AttributeError) as error:
+        print(f"devc-git-guard: malformed baseline {state}: {error!r}", file=sys.stderr)
         return 2
     if not found:
         return 0

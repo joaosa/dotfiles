@@ -538,10 +538,30 @@ on_tty yes "$agent" fleet
 has "baseline recorded"
 # An accept from another terminal while this one asked is never overwritten.
 touch "$org/repo/.git/hooks/post-merge"
-BEFORE_ANSWER="echo '{\"other\": {}}' >'$state'" on_tty yes "$agent" fleet
+# The other terminal records what accepting the new hook would: its digest.
+BEFORE_ANSWER="python3 -c 'import json, sys
+state = json.load(open(sys.argv[1]))
+state[\"repo\"][\"hooks\"][\"post-merge\"] = \"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\"
+json.dump(state, open(sys.argv[1], \"w\"))' '$state'" on_tty yes "$agent" fleet
 has "the baseline changed meanwhile"
-[[ "$(cat "$state")" == '{"other": {}}' ]] || fail "overwrote another terminal's baseline"
+[[ "$(questions)" == 1 ]] || fail "asked again on exit after another terminal accepted: $out"
+[[ "$out" != *Traceback* ]] || fail "guard crashed: $out"
+[[ "$(cat "$state")" == *post-merge* ]] || fail "overwrote another terminal's baseline"
 rm "$org/repo/.git/hooks/post-merge"
+expect 0 "repo: hook post-merge removed" -- fleet acme <<<y
+on_tty yes "$agent" fleet
+# A removed checkout is reported as such, and a malformed baseline is an error.
+mkdir -p "$org/gone"
+git -C "$org/gone" init -q
+printf '#!/bin/sh\n' >"$org/gone/.git/hooks/pre-push"
+on_tty yes "$agent" fleet
+[[ "$(cat "$state")" == *pre-push* ]] || fail "accepting a new checkout recorded no baseline"
+rm -rf "$org/gone"
+expect 0 "gone: removed" -- fleet acme <<<y
+on_tty yes "$agent" fleet
+echo '{"repo": {}}' >"$state"
+expect 0 "malformed baseline" -- fleet acme <<<y
+[[ "$out" != *Traceback* ]] || fail "guard crashed on a malformed baseline: $out"
 rm "$state"
 expect 0 "baseline recorded" -- fleet acme
 
