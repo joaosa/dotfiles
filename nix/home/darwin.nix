@@ -9,11 +9,11 @@
 let
   ollamaPackage = pkgs.stdenvNoCC.mkDerivation (finalAttrs: {
     pname = "ollama-bin";
-    version = "0.32.9";
+    version = "0.40.21";
 
     src = pkgs.fetchurl {
       url = "https://github.com/ollama/ollama/releases/download/v${finalAttrs.version}/ollama-darwin.tgz";
-      hash = "sha256-F6WwltRRXQCmQVAS24R6KzU7OJ7XqzPQJeO5jC8FtJw=";
+      hash = "sha256-9us3Qvr6btm/4zfdy4BHpPw2m7dfTrQJd2FiThnAEqw=";
     };
 
     sourceRoot = ".";
