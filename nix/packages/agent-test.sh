@@ -469,10 +469,11 @@ touch "$HOME/.colima/audit/colima.yaml"
 # Git guard: fleet lists executable .git changes, and only an answer typed at
 # a terminal after the question accepts them.
 # on_tty <answers> <agent args...>: run agent on a terminal from the repo,
-# with y typed ahead, answering each question with the next comma-separated line.
+# with y typed ahead, answering each question with the next comma-separated
+# line, after running $BEFORE_ANSWER if set.
 on_tty() {
   : >"$log"
-  out="$(cd "$org/repo" && python3 -c 'import os, pty, sys
+  out="$(cd "$org/repo" && python3 -c 'import os, pty, subprocess, sys
 answers = sys.argv[1].split(",")
 pid, fd = pty.fork()
 if pid == 0:
@@ -488,10 +489,13 @@ while True:
         break
     seen += chunk
     if seen.count(b"[y/N] ") > asked:
+        if os.environ.get("BEFORE_ANSWER"):
+            subprocess.run(["bash", "-c", os.environ["BEFORE_ANSWER"]], check=True)
         os.write(fd, (answers[asked] if asked < len(answers) else "").encode() + b"\n")
         asked += 1
-os.waitpid(pid, 0)
-sys.stdout.write(seen.decode(errors="replace"))' "$@" 2>&1)" || fail "agent on a terminal failed: $out"
+status = os.waitpid(pid, 0)[1]
+sys.stdout.write(seen.decode(errors="replace"))
+sys.exit(os.waitstatus_to_exitcode(status))' "$@" 2>&1)" || fail "agent on a terminal failed: $out"
 }
 questions() { grep -o '\[y/N\] ' <<<"$out" | wc -l | tr -d ' '; }
 state="$HOME/.local/state/agent-devcontainer/git-guard/acme.json"
@@ -507,6 +511,8 @@ has "Not accepted; agent fleet asks again next time."
 # No question on exit while agents can still write.
 DOCKER_PS=c1 DOCKER_SPEC="$fleet_id" DOCKER_SYSTEM="$fleet_system" DOCKER_TOP="node /usr/local/bin/claude" on_tty n "$agent" fleet
 [[ "$(questions)" == 1 ]] || fail "asked on exit with agents running: $out"
+# Every Claude profile's container shares the org's checkouts.
+called "docker ps -aq --filter label=agent.devcontainer.profile --filter label=agent.devcontainer.org=acme"
 has "Stop it with: docker -H"
 [[ "$(cat "$state")" == "$baseline" ]] || fail "baseline changed without an accepting answer"
 on_tty yes "$agent" fleet
@@ -515,6 +521,29 @@ has "baseline recorded"
 [[ "$(cat "$state")" == *pre-commit* ]] || fail "accepting recorded no baseline"
 expect 0 "" -- fleet acme
 [[ "$out" != *"devc-git-guard"* ]] || fail "accepted changes flagged again"
+# A removal is a change, so accepting it makes a re-addition new again.
+rm "$org/repo/.git/hooks/pre-commit"
+expect 0 "repo: hook pre-commit removed" -- fleet acme <<<y
+on_tty yes "$agent" fleet
+has "baseline recorded"
+printf '#!/bin/sh\n' >"$org/repo/.git/hooks/pre-commit"
+expect 0 "repo: hook pre-commit added" -- fleet acme <<<y
+# Checkout-chosen names cannot drive the terminal.
+evil="$org/repo/.git/hooks/"$'evil\e[2J'
+printf '#!/bin/sh\n' >"$evil"
+expect 0 'hook evil\x1b[2J added' -- fleet acme <<<y
+[[ "$out" != *$'\e[2J'* ]] || fail "printed a raw escape sequence"
+rm "$evil"
+on_tty yes "$agent" fleet
+has "baseline recorded"
+# An accept from another terminal while this one asked is never overwritten.
+touch "$org/repo/.git/hooks/post-merge"
+BEFORE_ANSWER="echo '{\"other\": {}}' >'$state'" on_tty yes "$agent" fleet
+has "the baseline changed meanwhile"
+[[ "$(cat "$state")" == '{"other": {}}' ]] || fail "overwrote another terminal's baseline"
+rm "$org/repo/.git/hooks/post-merge"
+rm "$state"
+expect 0 "baseline recorded" -- fleet acme
 
 # Transport failures must not look like empty container lists or start a session.
 DOCKER_PS_RC=1 expect 1 "could not list containers" -- fleet acme

@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
 import os
@@ -120,9 +121,10 @@ def snapshot(org: Path) -> dict[str, dict]:
 
 
 def findings(before: dict[str, dict], after: dict[str, dict]) -> list[str]:
+    # Removals count too: accepting one drops it, so a later re-addition is new.
     found = []
-    for name, now in after.items():
-        was = before.get(name, EMPTY)
+    for name in sorted(before.keys() | after.keys()):
+        was, now = before.get(name, EMPTY), after.get(name, EMPTY)
         if now["gitdir"] != was["gitdir"]:
             found.append(
                 f"{name}: .git is now a {now['gitdir']}, not a {was['gitdir']}"
@@ -131,11 +133,24 @@ def findings(before: dict[str, dict], after: dict[str, dict]) -> list[str]:
             f"{name}: {entry}"
             for entry in sorted(set(now["config"]) - set(was["config"]))
         )
-        for hook, digest in sorted(now["hooks"].items()):
-            if was["hooks"].get(hook) != digest:
+        found.extend(
+            f"{name}: removed {entry}"
+            for entry in sorted(set(was["config"]) - set(now["config"]))
+        )
+        for hook in sorted(now["hooks"].keys() | was["hooks"].keys()):
+            if hook not in now["hooks"]:
+                found.append(f"{name}: hook {hook} removed")
+            elif was["hooks"].get(hook) != now["hooks"][hook]:
                 change = "changed" if hook in was["hooks"] else "added"
                 found.append(f"{name}: hook {hook} {change}")
     return found
+
+
+def shown(line: str) -> str:
+    """Checkout-controlled names, escaped so they cannot drive the terminal."""
+    return "".join(
+        c if c.isprintable() else c.encode("unicode_escape").decode() for c in line
+    )
 
 
 def record(state: Path, current: dict[str, dict]) -> None:
@@ -177,7 +192,8 @@ def main() -> int:
             record(state, current)
             print(f"devc-git-guard: baseline recorded for {org}", file=sys.stderr)
             return 0
-        found = findings(json.loads(state.read_text(encoding="utf-8")), current)
+        baseline = state.read_bytes()
+        found = findings(json.loads(baseline), current)
     except (ValueError, OSError) as error:
         print(f"devc-git-guard: {error}", file=sys.stderr)
         return 2
@@ -190,7 +206,7 @@ def main() -> int:
         file=sys.stderr,
     )
     for line in found:
-        print(f"  - {line}", file=sys.stderr)
+        print(f"  - {shown(line)}", file=sys.stderr)
     if action == "check":
         return 1
     # Only a person at a terminal can accept, and what is recorded is the state
@@ -203,8 +219,17 @@ def main() -> int:
     if not confirmed():
         print("Not accepted; agent fleet asks again next time.", file=sys.stderr)
         return 1
+    # Another terminal may have accepted meanwhile; never overwrite its baseline.
     try:
-        record(state, current)
+        with state.with_suffix(".lock").open("w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            if state.read_bytes() != baseline:
+                print(
+                    "Not accepted: the baseline changed meanwhile; launch again to review.",
+                    file=sys.stderr,
+                )
+                return 1
+            record(state, current)
     except OSError as error:
         print(f"devc-git-guard: {error}", file=sys.stderr)
         return 2

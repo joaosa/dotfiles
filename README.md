@@ -157,8 +157,9 @@ the `agent.devcontainer.profile` label, fleet ones also
 ```bash
 fleet=unix://$HOME/.colima/default/docker.sock
 audit=unix://$HOME/.colima/audit/docker.sock
+org=acme
 docker -H $fleet ps -a --filter label=agent.devcontainer.profile
-docker -H $fleet stop $(docker -H $fleet ps -q --filter label=agent.devcontainer.org=<org>)
+docker -H $fleet ps -q --filter "label=agent.devcontainer.org=$org" | xargs -r docker -H $fleet stop
 docker -H $audit ps -a --filter label=agent.devcontainer.profile
 ```
 

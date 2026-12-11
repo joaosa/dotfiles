@@ -418,11 +418,11 @@ git_guard() {
   "$AGENT_DEVC/libexec/devc-git-guard" "$1" "$3" "$HOME/.local/state/agent-devcontainer/git-guard/$2.json"
 }
 
-# Ids of the workspace's containers with agents still at work, which outlive
-# the shell. Fails when that cannot be told.
+# Ids of the org's containers, of any Claude profile, with agents still at
+# work: they share its checkouts and outlive the shell. Fails when that cannot be told.
 agents_left() {
   local id listing rc
-  listing=$(containers "devcontainer.local_folder=$1" "agent.devcontainer.profile=$2") || return 1
+  listing=$(containers "agent.devcontainer.org=$1") || return 1
   for id in $listing; do
     rc=0
     agents_running "$id" || rc=$?
@@ -437,8 +437,8 @@ agents_left() {
 # The exit check: nothing is accepted under agents that can still write, and
 # what they write after it goes unseen.
 exit_guard() {
-  local org="$1" dir="$2" identity="$3" left id
-  left="$(agents_left "$dir" "$identity")" || {
+  local org="$1" dir="$2" left id
+  left="$(agents_left "$org")" || {
     echo "could not check for running agents; run agent doctor" >&2
     git_guard check "$org" "$dir" || true
     return 0
@@ -500,7 +500,7 @@ cmd_fleet() {
   git_guard review "$org" "$dir" || true
   timing "signing and Git guard"
   launch "$dir" fleet "$claude_profile" "$workdir" "${cmd[@]}" || rc=$?
-  exit_guard "$org" "$dir" "$(identity_profile fleet "$claude_profile")"
+  exit_guard "$org" "$dir"
   exit "$rc"
 }
 
