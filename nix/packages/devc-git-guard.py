@@ -13,6 +13,7 @@ import subprocess
 import sys
 import termios
 from collections import Counter
+from contextlib import contextmanager
 from pathlib import Path
 
 # Local config keys that cannot run code; anything else new is flagged, so
@@ -126,7 +127,10 @@ def findings(before: dict[str, dict], after: dict[str, dict]) -> list[str]:
     found = []
     for name in sorted(before.keys() | after.keys()):
         if name not in after:
+            was = before[name]
             found.append(f"{name}: removed")
+            found.extend(f"{name}: removed {entry}" for entry in sorted(was["config"]))
+            found.extend(f"{name}: hook {hook} removed" for hook in sorted(was["hooks"]))
             continue
         was, now = before.get(name, EMPTY), after[name]
         if now["gitdir"] != was["gitdir"]:
@@ -156,6 +160,15 @@ def shown(line: str) -> str:
     return "".join(
         c if c.isprintable() else c.encode("unicode_escape").decode() for c in line
     )
+
+
+@contextmanager
+def locked(state: Path):
+    """Serialises baseline writes between concurrent launches."""
+    state.parent.mkdir(parents=True, exist_ok=True)
+    with state.with_suffix(".lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
 
 
 def record(state: Path, current: dict[str, dict]) -> None:
@@ -192,14 +205,21 @@ def main() -> int:
             raise ValueError(f"not a directory: {org}")
         if kind(state) not in {"missing", "file"}:
             raise ValueError(f"refusing non-regular state file: {state}")
-        # Read before the scan, so an accept from another terminal meanwhile is
-        # seen by the locked comparison below rather than overwritten.
-        baseline = state.read_bytes() if kind(state) == "file" else None
-        current = snapshot(org)
-        if baseline is None:
-            record(state, current)
-            print(f"devc-git-guard: baseline recorded for {org}", file=sys.stderr)
-            return 0
+        # Read before the scan, so a baseline another launch writes meanwhile is
+        # seen under the lock rather than overwritten.
+        while True:
+            baseline = state.read_bytes() if kind(state) == "file" else None
+            current = snapshot(org)
+            if baseline is not None:
+                break
+            with locked(state):
+                if kind(state) not in {"missing", "file"}:
+                    raise ValueError(f"refusing non-regular state file: {state}")
+                if kind(state) == "missing":
+                    record(state, current)
+                    print(f"devc-git-guard: baseline recorded for {org}", file=sys.stderr)
+                    return 0
+            # Another launch recorded one during the scan: compare against it.
         found = findings(json.loads(baseline), current)
     except (ValueError, OSError) as error:
         print(f"devc-git-guard: {error}", file=sys.stderr)
@@ -231,8 +251,7 @@ def main() -> int:
         return 1
     # Another terminal may have accepted meanwhile; never overwrite its baseline.
     try:
-        with state.with_suffix(".lock").open("w") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
+        with locked(state):
             if state.read_bytes() != baseline:
                 print(
                     "Not accepted: the baseline changed meanwhile; launch again to review.",

@@ -558,6 +558,7 @@ on_tty yes "$agent" fleet
 [[ "$(cat "$state")" == *pre-push* ]] || fail "accepting a new checkout recorded no baseline"
 rm -rf "$org/gone"
 expect 0 "gone: removed" -- fleet acme <<<y
+has "gone: hook pre-push removed"
 on_tty yes "$agent" fleet
 echo '{"repo": {}}' >"$state"
 expect 0 "malformed baseline" -- fleet acme <<<y
