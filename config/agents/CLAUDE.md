@@ -74,11 +74,12 @@ installed, or its daemon fails; say which.
    - Wrong: `roborev job comment --job <id> "<evidence>"`, no code change.
    - Outside your task: leave it and report it.
 4. Fix in one pass, then review again from step 1 only if that pass fixed a high
-   or critical finding: two reviews per change at most. Medium-only fixes get no
-   second review, and an unchanged commit is never reviewed again. After a
-   second review fix nothing more: report what is still open. List low-severity
-   or implausible corner cases as known limitations, and stop and report if the
-   verdict is `unable_to_review`.
+   or critical finding: two reviews per change at most. The hook still queues a
+   review for a medium-only fix commit: do not wait for it or act on it. An
+   unchanged commit is never reviewed again. After a second review fix nothing
+   more: report what is still open. List low-severity or implausible corner
+   cases as known limitations, and stop and report if the verdict is
+   `unable_to_review`.
 5. Close each failed job you fixed or answered with `roborev job close <id>`,
    then report the final job ID and verdict.
 

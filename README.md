@@ -289,9 +289,9 @@ settings in [`nix/home/workstation.nix`](./nix/home/workstation.nix), merged int
 profile on activation. Plugin skills have no Claude counterpart to exclude.
 
 The shared guidance also has agents run every change through roborev: submit,
-check the findings against the code, and fix or answer them in one pass. Only a
-fix for a high or critical finding gets a second review, and that review is the
-last. Reviews through the local daemon and the default agent in
+check the findings against the code, and fix or answer them in one pass. They
+wait for a second review only after fixing a high or critical finding, and that
+review is the last. Reviews through the local daemon and the default agent in
 `~/.roborev/config.toml` are exempt from the outbound-data rule.
 
 roborev rewrites that file itself, so activation sets only the chosen keys in
