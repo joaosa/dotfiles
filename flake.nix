@@ -163,6 +163,19 @@
                 python ${./nix/packages/codex-skills-test.py} ${./config/agents/merge-codex-skills.py}
                 touch $out
               '';
+          agent-alert =
+            pkgs.runCommand "agent-alert-test"
+              {
+                nativeBuildInputs = [
+                  pkgs.jq
+                  pkgs.shellcheck
+                ];
+              }
+              ''
+                shellcheck ${./nix/packages/agent-alert.sh} ${./nix/packages/agent-alert-test.sh}
+                bash ${./nix/packages/agent-alert-test.sh} ${./nix/packages/agent-alert.sh}
+                touch $out
+              '';
           # Runs `agent` against stub host tools; ShellCheck covers the script itself.
           agent =
             let

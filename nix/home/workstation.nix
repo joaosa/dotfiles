@@ -70,10 +70,18 @@ let
   ];
   claudeSharedItems = claudeSharedDirs ++ [ "CLAUDE.md" ];
   codexSkillsPython = pkgs.python3.withPackages (ps: [ ps.tomlkit ]);
-  # Rings the tmux pane's terminal; hooks have no controlling tty of their own.
+  agentAlert = pkgs.writeShellApplication {
+    name = "agent-alert";
+    runtimeInputs = [
+      pkgs.gawk
+      pkgs.jq
+    ];
+    text = builtins.readFile ../packages/agent-alert.sh;
+  };
+  # Rings the tmux pane's terminal once its agent has stopped unwatched.
   claudeBellHook = {
     type = "command";
-    command = ''if [ -n "$TMUX_PANE" ]; then printf '\a' > "$(tmux display-message -p -t "$TMUX_PANE" '#{pane_tty}')"; fi'';
+    command = lib.getExe agentAlert;
   };
   # Account-agnostic settings, re-asserted into every profile's own
   # settings.json on activation (see claudeSettingsMerge). Keys deliberately
@@ -270,7 +278,7 @@ in
           /bin/rm -f "$tmp"
         }
         set_codex tui.notification_method bel
-        set_codex tui.notification_condition always
+        set_codex tui.notification_condition unfocused
       '';
 
       # roborev rewrites config.toml (replacing any symlink), so set chosen keys in place.
