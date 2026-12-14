@@ -16,8 +16,9 @@ watched() {
     awk -v window="$window" -v pane="$TMUX_PANE" '
       $1 ~ /(^|,)focused(,|$)/ && $2 == window && ($3 == 0 || $4 == pane) { seen = 1 }
       END { exit !seen }' || return 1
-  idle="$(ioreg -c IOHIDSystem | awk '/HIDIdleTime/ && !n++ { print int($NF / 1000000000) }')"
-  [[ "$idle" =~ ^[0-9]+$ && "$idle" -lt 120 ]]
+  idle="$(ioreg -c IOHIDSystem |
+    awk '/HIDIdleTime/ && !n++ && $NF ~ /^[0-9]+$/ { print int($NF / 1000000000) }')" || return 1
+  [[ -n "$idle" && "$idle" -lt 120 ]]
 }
 watched && exit 0
 

@@ -18,8 +18,8 @@ stub tmux 'case "$*" in
   *pane_tty*) echo "$PANE_TTY" ;;
   *) echo "@1" ;;
 esac'
-stub ioreg '[[ -z "${NO_IOREG:-}" ]] || exit 1
-echo "    | |   \"HIDIdleTime\" = $((IDLE * 1000000000))"'
+stub ioreg '[[ -n "${NO_IOREG:-}" ]] || echo "    | |   \"HIDIdleTime\" = ${IDLE_RAW:-$((IDLE * 1000000000))}"
+exit "${IOREG_RC:-0}"'
 
 # check <name> <ring|quiet> <payload> [VAR=value...]: the pane is %1 in window @1.
 check() {
@@ -50,6 +50,8 @@ check "a focused client zoomed on the pane" quiet '{}' CLIENTS="$focused @1 1 %1
 check "a second client that is focused" quiet '{}' CLIENTS=$'attached,UTF-8 @2 0 %9\n'"$focused @1 0 %1"
 check "a focused client left idle" ring '{}' CLIENTS="$focused @1 0 %1" IDLE=300
 check "a focused client with no idle reading" ring '{}' CLIENTS="$focused @1 0 %1" NO_IOREG=1
+check "a focused client with a malformed idle reading" ring '{}' CLIENTS="$focused @1 0 %1" IDLE_RAW=soon
+check "a focused client when the idle lookup fails" ring '{}' CLIENTS="$focused @1 0 %1" IOREG_RC=1
 check "no clients" ring '{}' CLIENTS=
 check "a running subagent" quiet "$subagent"
 check "a scheduled wakeup" quiet "$wakeup"
