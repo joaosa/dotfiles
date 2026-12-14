@@ -296,7 +296,7 @@ in
         }
         if set_roborev default_agent codex \
           && set_roborev claude_code_cmd claude-alt \
-          && set_roborev review_min_severity medium; then
+          && set_roborev review_min_severity high; then
           /usr/bin/cmp -s "$staged" "$target" || /bin/mv "$staged" "$target"
         else
           echo "Skipping roborev config: could not parse $target" >&2

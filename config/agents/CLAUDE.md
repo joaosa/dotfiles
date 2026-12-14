@@ -62,18 +62,23 @@ installed, or its daemon fails; say which.
 2. Submit:
    - Uncommitted: no review. Never run `roborev review --dirty`, and do not
      commit just to review. Report that the change is unreviewed.
-   - Committed: `roborev job wait` picks up the post-commit hook's job for HEAD.
-     If there is none, run `roborev review --wait`. If the hook is missing
-     and step 1 needed no approval, add it with `roborev hook install`.
+   - Committed: the post-commit hook queued the review as the commit landed, so
+     wait for it with `roborev job wait`. Run `roborev review --wait` only when
+     that reports no job for the commit: a commit that has a job never gets a
+     second one. If the hook is missing and step 1 needed no approval, add it
+     with `roborev hook install`.
    - Several commits: `roborev review --since <base> --wait` covers them all.
-3. Read: `roborev job show --job <id>`, and check every finding against the code.
+3. Read: `roborev job show --job <id>`, and check every finding against the
+   code, including the medium ones a passing review still lists.
    - Real and in your task: fix it and rerun the relevant checks.
    - Wrong: `roborev job comment --job <id> "<evidence>"`, no code change.
    - Outside your task: leave it and report it.
-4. Repeat from step 1 after each fix, until the verdict is pass. Stop early and
-   report when a review leaves nothing in your task to fix, only low-severity or
-   implausible corner cases remain (list them as known limitations), a fixed
-   finding returns, the verdict is `unable_to_review`, or three rounds have run.
+4. Fix in one pass, then review again from step 1 only if that pass fixed a high
+   or critical finding: two reviews per change at most. Medium-only fixes get no
+   second review, and an unchanged commit is never reviewed again. After a
+   second review fix nothing more: report what is still open. List low-severity
+   or implausible corner cases as known limitations, and stop and report if the
+   verdict is `unable_to_review`.
 5. Close each failed job you fixed or answered with `roborev job close <id>`,
    then report the final job ID and verdict.
 
