@@ -5,6 +5,7 @@
   writeTextDir,
   symlinkJoin,
   coreutils,
+  flock,
   gawk,
   gnugrep,
   gnused,
@@ -30,6 +31,7 @@ let
     name = "agent";
     runtimeInputs = [
       coreutils
+      flock
       gawk
       gnugrep
       gnused

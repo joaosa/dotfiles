@@ -5,6 +5,7 @@ ORGS_ROOT="$HOME/$AGENT_ORGS_SUBDIR"
 SIGNING_KEY="$HOME/.ssh/id_ed25519"
 AGENT_SOCK=/run/host-services/ssh-auth.sock
 AUDIT_ROOT="$HOME/sandbox/audit"
+LOCKS="$HOME/.local/state/agent-devcontainer/locks"
 CODEX_SERVICE=codex-api-key
 FLEET_USAGE="agent fleet [--rebuild] [--alt | -p <profile>] [<org>] [-- <cmd>...]"
 AUDIT_USAGE="agent audit [<repo-path-or-url>] [-- <cmd>...]"
@@ -303,6 +304,7 @@ launch() {
   local -a cmd=("$@")
   ((${#cmd[@]})) || cmd=(zsh)
   local identity listing system drv spec_id name var id="" state="" built="" built_id="" current=1 hold=0 rc=0
+  local lock sole=1 new
   local -a hidden=() plan run_args exec_args forward
 
   [[ "$dir" != *[,\"$'\n']* ]] \
@@ -333,31 +335,54 @@ launch() {
   forward=("${plan[@]:5:plan[4]}")
   run_args=("${plan[@]:5+plan[4]}")
 
+  # A session holds this lock shared; only a sole holder replaces the container.
+  { mkdir -p "$LOCKS" && exec {lock}>>"$LOCKS/$name.lock"; } \
+    || { echo "could not open this workspace's lock in $LOCKS" >&2; return 1; }
+  if ! flock -xn "$lock"; then
+    # Shared at once: sessions are attached. Refused: another launch is at work.
+    if flock -sn "$lock"; then
+      sole=0
+    else
+      echo "Another launch is setting up this workspace's container; waiting for it." >&2
+      flock -s "$lock"
+      # A refused conversion can drop the lock held, so it is taken again.
+      flock -xn "$lock" || { flock -s "$lock"; sole=0; }
+    fi
+  fi
+
   listing=$(docker ps -a --filter "label=devcontainer.local_folder=$dir" \
     --filter "label=agent.devcontainer.profile=$identity" \
-    --format '{{.ID}} {{.State}} {{.Label "agent.devcontainer.spec"}} {{.Label "agent.devcontainer.system"}}') \
+    --format '{{.Names}} {{.ID}} {{.State}} {{.Label "agent.devcontainer.spec"}} {{.Label "agent.devcontainer.system"}}') \
     || { echo "could not list containers; run agent doctor" >&2; return 1; }
+  # A replacement an interrupted launch left staged is not the workspace's.
+  listing="$(awk -v staged="$name.new" '$1 != staged' <<<"$listing")"
   # A container from before systems has neither label and reads as changed.
-  read -r id state built_id built <<<"$listing" || true
+  read -r _ id state built_id built <<<"$listing" || true
   [[ -n "$id" && "${REBUILD:-0}" != 1 && "$built_id" == "$spec_id" ]] || current=0
   timing "workspace setup"
 
-  # Every system update replaces containers, but not under agents at work:
-  # they keep theirs, on the system it was created from, until they stop.
+  # Every system update replaces containers, but not under agents at work or
+  # another open session: they keep theirs, on its own system, until they end.
   held() {
+    local busy="Another session is open" end="close it"
     hold=0
     [[ -n "$id" && "${REBUILD:-0}" != 1 ]] || return 0
-    agents_running "$id"
-    case "$?" in
-      1) return 0 ;;
-      0) ;;
-      *) { echo "could not tell whether agents are running in this workspace's container; run agent doctor" >&2; return 1; } ;;
-    esac
+    if ((sole)); then
+      busy="Agents are running" end="stop them"
+      agents_running "$id"
+      case "$?" in
+        1) return 0 ;;
+        0) ;;
+        *) { echo "could not tell whether agents are running in this workspace's container; run agent doctor" >&2; return 1; } ;;
+      esac
+    fi
     [[ "$built" == /nix/store/* ]] || {
-      echo "Agents are running in this workspace's container, which predates this launcher and cannot be" \
+      echo "$busy in this workspace's container, which predates this launcher and cannot be" \
         "attached; stop it (docker -H $DOCKER_HOST stop $id), then launch again." >&2
       return 1
     }
+    echo "$busy in this workspace's container, so it stays on the system it was created from;" \
+      "$end and launch again to update it." >&2
     hold=1
   }
   if ((!current)); then
@@ -367,8 +392,6 @@ launch() {
     ((hold)) || { ensure_system "$system" "$drv" && held; } || return 1
   fi
   if ((hold)); then
-    echo "Agents are running in this workspace's container, so it stays on the system it was created from;" \
-      "stop them and launch again to update it." >&2
     system="$built"
   elif ((!current)); then
     [[ -z "$id" || "${REBUILD:-0}" == 1 ]] \
@@ -377,10 +400,21 @@ launch() {
     docker image inspect agent-base:1 &>/dev/null \
       || tar -c -T /dev/null | docker import - agent-base:1 >/dev/null \
       || { echo "could not create the empty base image in the $VM VM" >&2; return 1; }
-    [[ -z "$id" ]] || docker rm -f "$id" >/dev/null \
-      || { echo "could not remove this workspace's old container; run agent doctor" >&2; return 1; }
-    id="$(docker run -d --name "$name" "${run_args[@]}" agent-base:1)" \
+    # Staged first, so one Docker refuses leaves the old container standing.
+    docker rm -f "$name.new" &>/dev/null || true
+    new="$(docker create --name "$name.new" "${run_args[@]}" agent-base:1)" \
       || { echo "could not create this workspace's container (Docker's error is above); if another launch just did, run the command again" >&2; return 1; }
+    [[ -z "$id" ]] || docker rm -f "$id" >/dev/null || {
+      docker rm -f "$new" &>/dev/null
+      echo "could not remove this workspace's old container; run agent doctor" >&2
+      return 1
+    }
+    id="$new"
+    if ! { docker rename "$id" "$name" && docker start "$id" >/dev/null; }; then
+      docker rm -f "$id" &>/dev/null
+      echo "could not start this workspace's new container (Docker's error is above); run the command again" >&2
+      return 1
+    fi
     root_system "$system" || {
       docker rm -f "$id" &>/dev/null
       echo "the $VM VM's store lost this system while its container was created; run the command again" >&2
@@ -399,6 +433,8 @@ launch() {
   for var in TERM COLORTERM AGENT_TIMING "${forward[@]}"; do
     [[ -z "$var" ]] || exec_args+=(--env "$var")
   done
+  # The session inherits the lock, shared, and holds it until it ends.
+  flock -s "$lock"
   (
     unset CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN
     unset OPENAI_API_KEY CODEX_API_KEY AGENT_CLAUDE_PROFILE
@@ -409,7 +445,9 @@ launch() {
     fi
     timing "credentials"
     exec docker exec "${exec_args[@]}" "$id" "$system/bin/session" "${cmd[@]}"
-  )
+  ) || rc=$?
+  exec {lock}>&-
+  return "$rc"
 }
 
 # Fleet .git changes run under host Git; detect them before launch and on exit.

@@ -82,9 +82,11 @@ case "$1" in
       [[ ! -e "$HOME/.builder-busy" ]] || { rm "$HOME/.builder-busy"; echo otherbuilder; }
       exit 0
     fi
+    # What an interrupted launch leaves staged is listed first, as the newest.
+    [[ -z "${DOCKER_STAGED:-}" || "$*" != *"{{.State}}"* ]] || echo "$DOCKER_STAGED stagedcid created ${DOCKER_SPEC:-}"
     [[ -z "${DOCKER_PS:-}" ]] && exit 0
     if [[ "$*" == *-aq* ]]; then echo "$DOCKER_PS"
-    elif [[ "$*" == *"{{.State}}"* ]]; then echo "$DOCKER_PS ${DOCKER_STATE:-running} ${DOCKER_SPEC:-} ${DOCKER_SYSTEM:-}"
+    elif [[ "$*" == *"{{.State}}"* ]]; then echo "agent-workspace $DOCKER_PS ${DOCKER_STATE:-running} ${DOCKER_SPEC:-} ${DOCKER_SYSTEM:-}"
     elif [[ "$*" == *agent.devcontainer.system* ]]; then echo "${DOCKER_SYSTEM:-}"
     else echo table; fi ;;
   # Like Docker, which refuses a process listing without the pid column.
@@ -94,15 +96,18 @@ case "$1" in
   import) cat >/dev/null ;;
   exec)
     printf "%s\0" "$@" >"$EXEC_LOG"
+    # Whether the session holds its workspace lock, and only shared.
+    [[ -z "${LOCK_PROBE:-}" ]] || lock_state "$LOCK_PROBE" >"$HOME/.lock-probe"
     exit "${EXEC_RC:-0}" ;;
+  create)
+    [[ "${DOCKER_CREATE_RC:-0}" == 0 ]] || exit "$DOCKER_CREATE_RC"
+    [[ -z "${SYSTEM_COLLECTED:-}" ]] || rm -f "$HOME/.system-built"
+    echo newcid ;;
+  rename) exit "${DOCKER_RENAME_RC:-0}" ;;
   run)
-    # Creating a container, building a system, or asking whether the store
-    # holds one: it does once a build has run.
-    if [[ "$2" == -d ]]; then
-      [[ "${DOCKER_RUN_RC:-0}" == 0 ]] || exit "$DOCKER_RUN_RC"
-      [[ -z "${SYSTEM_COLLECTED:-}" ]] || rm -f "$HOME/.system-built"
-      echo newcid
-    elif [[ " $* " == *" -i "* ]]; then
+    # Building a system, or asking whether the store holds one: it does once
+    # a build has run.
+    if [[ " $* " == *" -i "* ]]; then
       # Like Docker, which refuses a name another container holds.
       [[ ! -e "$HOME/.builder-busy" ]] || exit 125
       cat >/dev/null
@@ -113,6 +118,14 @@ case "$1" in
     fi ;;
 esac'
 stub nix 'echo "nix $*" >>"$LOG"; exit "${NIX_COPY_RC:-0}"'
+# lock_state <file>: free, shared or exclusive, by what another opener may take.
+stub lock_state 'exec python3 -c "import fcntl, sys
+def takes(kind):
+    with open(sys.argv[1], \"a\") as f:
+        try: fcntl.flock(f, kind | fcntl.LOCK_NB)
+        except OSError: return False
+        return True
+print(\"free\" if takes(fcntl.LOCK_EX) else \"shared\" if takes(fcntl.LOCK_SH) else \"exclusive\")" "$1"'
 export PATH="$stubs:$PATH" LOG="$log" EXEC_LOG="$exec_log"
 
 fails=0
@@ -267,7 +280,11 @@ rm -f "$HOME/.system-built"
 expect 0 "Building this system in the default VM" -- fleet acme
 called "nix --extra-experimental-features nix-command copy --to file://"
 called "docker run --rm -i --name agent-nix-builder --log-driver none -v agent-nix:/nix nixos/nix@sha256:"
-called "docker run -d --name agent-fleet-"
+called "docker create --name agent-fleet-"
+name="$(sed -n 's/^docker create --name \([^ ]*\)\.new .*/\1/p' "$log")"
+lock="$HOME/.local/state/agent-devcontainer/locks/$name.lock"
+called "docker rename newcid $name"
+called "docker start newcid"
 called "--label=devcontainer.local_folder=$org --label=agent.devcontainer.profile=fleet --label=agent.devcontainer.spec=$fleet_id --label=agent.devcontainer.system=$fleet_system --label=agent.devcontainer.org=acme"
 called "--mount=type=bind,src=$org,dst=/workspace"
 called "--mount=type=bind,src=$HOME/.claude-shared/skills,dst=/home/vscode/.claude/skills,readonly"
@@ -275,10 +292,10 @@ called "--mount=type=bind,src=$HOME/.claude-shared/skills,dst=/home/vscode/.clau
 called "src=devc-acme-fleet-claude-$(cli_id "{\"agent.devcontainer.profile\":\"fleet\",\"devcontainer.local_folder\":\"$org\"}"),dst=/home/vscode/.claude"
 # Credentials reach the session, by name only, and never the container.
 called "docker exec --interactive --user 1000:1000 --workdir /workspace --env TZ=UTC --env TERM --env COLORTERM --env AGENT_TIMING --env AGENT_CLAUDE_PROFILE --env CLAUDE_CODE_OAUTH_TOKEN --env CODEX_API_KEY newcid $fleet_system/bin/session zsh | token=token-for-svc-main-padded-to-twenty-chars account=main"
-if grep -F "docker run -d" "$log" | grep -qv "token=none"; then fail "a credential was in a container's environment"; fi
+if grep -F "docker create" "$log" | grep -qv "token=none"; then fail "a credential was in a container's environment"; fi
 not_called "colima start"
 not_called "colima status"
-not_called "docker rm"
+not_called "docker rm -f newcid"
 not_called "claude-profile="
 # Fleet is pinned to the default VM whatever the ambient Docker settings say.
 called "docker info | token=none account=none $default_host ctx="
@@ -292,7 +309,7 @@ not_called "docker run --rm -i"
 
 CWD="$org/repo/sub" expect 0 "" -- fleet --alt -- claude --resume
 called "--label=agent.devcontainer.profile=fleet-alt --label=agent.devcontainer.claude-profile=alt"
-called "docker run -d --name agent-fleet-alt-"
+called "docker create --name agent-fleet-alt-"
 called "src=devc-acme-fleet-codex-$(cli_id "{\"agent.devcontainer.claude-profile\":\"alt\",\"agent.devcontainer.profile\":\"fleet-alt\",\"devcontainer.local_folder\":\"$org\"}"),dst=/home/vscode/.codex"
 called "--workdir /workspace/repo/sub "
 called "session claude --resume | token=token-for-svc-alt-padded-to-twenty-chars account=alt"
@@ -321,6 +338,7 @@ exec_ends_with --workdir "/workspace/$special" --env TZ=UTC --env TERM --env COL
   newcid "$fleet_system/bin/session" codex "$prompt" ''
 expect 1 "workspace path has a character Docker's mount syntax cannot carry" -- audit "$(mkdir -p "$HOME/sandbox/audit/a,b/.git" && echo "$HOME/sandbox/audit/a,b")"
 not_called "docker run"
+not_called "docker create"
 
 LC_NUMERIC=de_DE.UTF-8 AGENT_TIMING=1 expect 0 "[agent timing] VM readiness:" -- fleet acme
 has "[agent timing] workspace setup:"
@@ -332,18 +350,20 @@ EXEC_RC=7 expect 7 "" -- fleet acme
 # An existing container on the pinned system is reused; a stopped one started.
 DOCKER_PS=c1 DOCKER_SPEC="$fleet_id" DOCKER_SYSTEM="$fleet_system" CWD="$org" expect 0 "" -- fleet -p alt
 not_called "docker run"
+not_called "docker create"
 not_called "docker rm"
 not_called "docker start"
 called "c1 $fleet_system/bin/session zsh"
 DOCKER_PS=c1 DOCKER_STATE=exited DOCKER_SPEC="$fleet_id" DOCKER_SYSTEM="$fleet_system" expect 0 "" -- fleet acme
 called "docker start c1"
 not_called "docker run"
+not_called "docker create"
 DOCKER_PS=c1 DOCKER_STATE=exited DOCKER_SPEC="$fleet_id" DOCKER_SYSTEM="$fleet_system" DOCKER_START_RC=1 expect 1 "could not start this workspace's container" -- fleet acme
 not_called "docker exec"
 # --rebuild and a system change both replace it, once the new system is there.
 DOCKER_PS=c1 DOCKER_SPEC="$fleet_id" DOCKER_SYSTEM="$fleet_system" expect 0 "" -- fleet acme --rebuild
 called "docker rm -f c1"
-called "docker run -d"
+called "docker create"
 DOCKER_PS=c1 DOCKER_SPEC=old DOCKER_SYSTEM=/nix/store/old-agent-system-fleet expect 0 "system changed since it was created; replacing it" -- fleet acme
 called "docker rm -f c1"
 called "newcid $fleet_system/bin/session zsh"
@@ -380,7 +400,7 @@ rm -f "$HOME/.system-built"
 DOCKER_PS=c1 DOCKER_SPEC=old DOCKER_SYSTEM=/nix/store/old-agent-system-fleet DOCKER_TOP="/nix/store/x-claude/bin/claude --resume" \
   SYSTEM_BUILD_RC=1 expect 0 "it stays on the system it was created from" -- fleet acme
 not_called "docker rm"
-not_called "docker run"
+not_called "docker create"
 called "c1 /nix/store/old-agent-system-fleet/bin/session zsh"
 DOCKER_PS=c1 DOCKER_SPEC=old DOCKER_SYSTEM=/nix/store/old-agent-system-fleet DOCKER_TOP="/nix/store/x-claude/bin/claude --resume" \
   expect 0 "" -- fleet acme --rebuild
@@ -398,7 +418,7 @@ not_called "docker rm"
 touch "$HOME/.builder-busy"
 expect 0 "Another build is running in the default VM; waiting for it." -- fleet acme
 [[ "$(grep -c -- "--name agent-nix-builder" "$log")" == 2 ]] || fail "a build did not retry after waiting"
-called "docker run -d"
+called "docker create"
 rm -f "$HOME/.system-built"
 SYSTEM_BUILD_RC=125 expect 1 "remove a leftover builder: docker rm -f agent-nix-builder" -- fleet acme
 [[ "$(grep -c -- "--name agent-nix-builder" "$log")" == 2 ]] || fail "a refused build was not tried exactly once more"
@@ -406,10 +426,62 @@ SYSTEM_BUILD_RC=125 expect 1 "remove a leftover builder: docker rm -f agent-nix-
 DOCKER_PS=c1 DOCKER_SPEC=old DOCKER_SYSTEM=/nix/store/old-agent-system-fleet expect 0 "" -- fleet acme
 called "$fleet_system /nix/var/nix/gcroots/agent/${fleet_system##*/} /nix/store/"
 called ".drv ! -name old-agent-system-fleet | token=none"
-DOCKER_PS=c1 DOCKER_SPEC="$fleet_id" DOCKER_SYSTEM="$fleet_system" DOCKER_RM_RC=1 expect 1 "could not remove this workspace's old container" -- fleet acme --rebuild
-not_called "docker run -d"
-DOCKER_RUN_RC=125 expect 1 "could not create this workspace's container" -- fleet acme
+# A replacement Docker refuses leaves the old container; a staged one is dropped.
+DOCKER_PS=c1 DOCKER_SPEC=old DOCKER_SYSTEM=/nix/store/old-agent-system-fleet DOCKER_CREATE_RC=125 \
+  expect 1 "could not create this workspace's container" -- fleet acme
+not_called "docker rm -f c1"
 not_called "docker exec"
+DOCKER_PS=c1 DOCKER_SPEC="$fleet_id" DOCKER_SYSTEM="$fleet_system" DOCKER_RM_RC=1 expect 1 "could not remove this workspace's old container" -- fleet acme --rebuild
+called "docker rm -f newcid"
+not_called "docker rename"
+not_called "docker exec"
+DOCKER_START_RC=1 expect 1 "could not start this workspace's new container" -- fleet acme
+called "docker rm -f newcid"
+not_called "docker exec"
+DOCKER_RENAME_RC=1 expect 1 "could not start this workspace's new container" -- fleet acme
+not_called "docker start"
+# A staged leftover is not the workspace's container, and is dropped.
+DOCKER_STAGED="$name.new" DOCKER_PS=c1 DOCKER_SPEC="$fleet_id" DOCKER_SYSTEM="$fleet_system" expect 0 "" -- fleet acme
+called "c1 $fleet_system/bin/session zsh"
+not_called "docker start"
+DOCKER_STAGED="$name.new" expect 0 "" -- fleet acme
+called "docker rm -f $name.new"
+called "docker create --name $name.new"
+called "newcid $fleet_system/bin/session zsh"
+# A session holds its workspace's lock, shared, for as long as it is attached.
+LOCK_PROBE="$lock" expect 0 "" -- fleet acme
+[[ "$(cat "$HOME/.lock-probe")" == shared ]] || fail "the session's lock is $(cat "$HOME/.lock-probe"), not shared"
+[[ "$(lock_state "$lock")" == free ]] || fail "a launch that ended kept the workspace's lock"
+# hold_lock <LOCK_SH|LOCK_EX> <seconds>: hold it as another launch would.
+hold_lock() {
+  rm -f "$work/locked"
+  python3 -c 'import fcntl, pathlib, sys, time
+f = open(sys.argv[1], "a")
+fcntl.flock(f, getattr(fcntl, sys.argv[2]))
+pathlib.Path(sys.argv[4]).touch()
+time.sleep(float(sys.argv[3]))' "$lock" "$1" "$2" "$work/locked" &
+  holder=$!
+  until [[ -e "$work/locked" ]]; do sleep 0.05; done
+}
+# A container is not replaced under another open session, unless --rebuild asks.
+hold_lock LOCK_SH 60
+DOCKER_PS=c1 DOCKER_SPEC=old DOCKER_SYSTEM=/nix/store/old-agent-system-fleet \
+  expect 0 "Another session is open in this workspace's container, so it stays on the system it was created from" -- fleet acme
+not_called "docker rm"
+not_called "docker create"
+called "c1 /nix/store/old-agent-system-fleet/bin/session zsh"
+DOCKER_PS=c1 expect 1 "Another session is open in this workspace's container, which predates this launcher" -- fleet acme
+not_called "docker rm"
+DOCKER_PS=c1 DOCKER_SPEC=old DOCKER_SYSTEM=/nix/store/old-agent-system-fleet expect 0 "" -- fleet acme --rebuild
+called "docker rm -f c1"
+kill "$holder"
+wait "$holder" 2>/dev/null || true
+# A launch waits for another that is setting the container up, then decides.
+hold_lock LOCK_EX 1
+DOCKER_PS=c1 DOCKER_SPEC=old DOCKER_SYSTEM=/nix/store/old-agent-system-fleet \
+  expect 0 "Another launch is setting up this workspace's container; waiting for it." -- fleet acme
+called "docker rm -f c1"
+wait "$holder"
 BASE_IMAGE_RC=1 expect 0 "" -- fleet acme
 called "docker import - agent-base:1"
 # A system collected by a concurrent build while its container was created
@@ -431,7 +503,7 @@ called "compression=none $audit_drv"
 called "--label=devcontainer.local_folder=$audited --label=agent.devcontainer.profile=audit --label=agent.devcontainer.spec=$(jq -r .audit.id "$spec") --label=agent.devcontainer.system=$audit_system --label=agent.devcontainer.org= "
 called "--mount=type=bind,src=$audited/.git,dst=/workspace/.git,readonly"
 called "docker exec --interactive --user 1000:1000 --workdir /workspace --env TZ=UTC --env TERM --env COLORTERM --env AGENT_TIMING newcid $audit_system/bin/session zsh | token=none account=none"
-if grep -F "docker run -d" "$log" | grep -q "ssh-auth.sock"; then fail "audit was given the SSH agent"; fi
+if grep -F "docker create" "$log" | grep -q "ssh-auth.sock"; then fail "audit was given the SSH agent"; fi
 not_called "security find"
 not_called "ssh-add"
 # Its own VM: started without the SSH agent or the active context, and every
@@ -450,20 +522,26 @@ not_called "$default_host"
 not_called "nix --extra"
 AUDIT_VM_STATUS=Stopped COLIMA_START_RC=1 expect 1 "could not start the audit Colima VM" -- audit "$audited"
 not_called "docker run"
+not_called "docker create"
 # A VM that shares trusted paths, or one with no managed config, is refused.
 AUDIT_VM_STATUS=Running AUDIT_LEAK=1 expect 1 "the audit VM can see trusted checkouts" -- audit "$audited"
 not_called "docker run"
+not_called "docker create"
 # So is one whose host mounts are wider, or more writable, than the allowlist.
 AUDIT_VM_STATUS=Running AUDIT_EXTRA_MOUNT=1 expect 1 "host mounts differ from its managed colima.yaml" -- audit "$audited"
 not_called "docker run"
+not_called "docker create"
 AUDIT_VM_STATUS=Running AUDIT_SKILLS_MODE=rw expect 1 "host mounts differ from its managed colima.yaml" -- audit "$audited"
 not_called "docker run"
+not_called "docker create"
 AUDIT_VM_STATUS=Running COLIMA_SSH_RC=255 expect 1 "" -- audit "$audited"
 not_called "docker run"
+not_called "docker create"
 rm "$HOME/.colima/audit/colima.yaml"
 expect 1 "audit colima config missing" -- audit "$audited"
 not_called "colima start"
 not_called "docker run"
+not_called "docker create"
 touch "$HOME/.colima/audit/colima.yaml"
 
 # Git guard: fleet lists executable .git changes, and only an answer typed at
@@ -569,10 +647,12 @@ expect 0 "baseline recorded" -- fleet acme
 # Transport failures must not look like empty container lists or start a session.
 DOCKER_PS_RC=1 expect 1 "could not list containers" -- fleet acme
 not_called "docker run"
+not_called "docker create"
 DOCKER_INFO_RC=1 expect 1 "Docker daemon unreachable" -- fleet acme
 not_called "ssh-add"
 not_called "security"
 not_called "docker run"
+not_called "docker create"
 VM_STATUS=Stopped OTHER_VM_STATUS=Running COLIMA_START_RC=1 expect 1 "could not start Colima" -- fleet acme
 not_called "docker info"
 
