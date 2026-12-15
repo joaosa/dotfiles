@@ -196,11 +196,12 @@ changes a profile's system (a package, the allowlist, the shared guidance or
 Git config), the next launch replaces the container, unless Claude or Codex
 is running in it or another session is open in it: then it stays on its own
 system until they end. A session holds its workspace's lock for as long as it
-is attached, so none can start in a container that is being replaced. The new
-container is created before the old one is removed, so one Docker refuses
-leaves the old one in place. Named history and login volumes are preserved;
-changes made only to the old container filesystem are discarded. `--rebuild`
-forces a replacement.
+is attached, and launches set a workspace's container up one at a time, so
+none can start in a container that is being replaced. The old container is
+removed only once its replacement has started, so one Docker refuses leaves
+the old one in place. Named history and login volumes are preserved; changes
+made only to the old container filesystem are discarded. `--rebuild` forces a
+replacement.
 
 A build drops the systems that no container was created from and that no
 launch chose in the last hour, then collects what only they used. Builds in

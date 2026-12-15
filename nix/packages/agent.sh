@@ -299,12 +299,24 @@ agents_running() {
 # in the workspace's container, creating it from the profile's pinned system
 # when there is none or it is out of date. REBUILD=1 recreates it.
 launch() {
+  local setup="" lock="" rc=0
+  launch_locked "$@" || rc=$?
+  # However the launch ended, its locks are free before anything else runs.
+  [[ -z "$setup" ]] || exec {setup}>&-
+  [[ -z "$lock" ]] || exec {lock}>&-
+  return "$rc"
+}
+
+# launch's body, under the workspace's two locks. Launches hold the setup lock
+# one at a time while they choose, create or replace the container. A session
+# holds the session lock, shared, for as long as it is attached.
+launch_locked() {
   local dir="$1" profile="$2" claude_profile="$3" workdir="$4"
   shift 4
   local -a cmd=("$@")
   ((${#cmd[@]})) || cmd=(zsh)
   local identity listing system drv spec_id name var id="" state="" built="" built_id="" current=1 hold=0 rc=0
-  local lock sole=1 new
+  local sole=1 new old="" staged="" aside=0 n i s b_id b
   local -a hidden=() plan run_args exec_args forward
 
   [[ "$dir" != *[,\"$'\n']* ]] \
@@ -335,29 +347,38 @@ launch() {
   forward=("${plan[@]:5:plan[4]}")
   run_args=("${plan[@]:5+plan[4]}")
 
-  # A session holds this lock shared; only a sole holder replaces the container.
-  { mkdir -p "$LOCKS" && exec {lock}>>"$LOCKS/$name.lock"; } \
-    || { echo "could not open this workspace's lock in $LOCKS" >&2; return 1; }
-  if ! flock -xn "$lock"; then
-    # Shared at once: sessions are attached. Refused: another launch is at work.
-    if flock -sn "$lock"; then
-      sole=0
-    else
-      echo "Another launch is setting up this workspace's container; waiting for it." >&2
-      flock -s "$lock"
-      # A refused conversion can drop the lock held, so it is taken again.
-      flock -xn "$lock" || { flock -s "$lock"; sole=0; }
-    fi
+  { mkdir -p "$LOCKS" && exec {setup}>>"$LOCKS/$name.setup" && exec {lock}>>"$LOCKS/$name.lock"; } \
+    || { echo "could not open this workspace's locks in $LOCKS" >&2; return 1; }
+  if ! flock -xn "$setup"; then
+    echo "Another launch is setting up this workspace's container; waiting for it." >&2
+    flock -x "$setup" || { echo "could not take this workspace's setup lock" >&2; return 1; }
   fi
+  # Refused while any session is attached; no launch holds it exclusively now.
+  flock -xn "$lock" || { flock -s "$lock"; sole=0; }
 
   listing=$(docker ps -a --filter "label=devcontainer.local_folder=$dir" \
     --filter "label=agent.devcontainer.profile=$identity" \
     --format '{{.Names}} {{.ID}} {{.State}} {{.Label "agent.devcontainer.spec"}} {{.Label "agent.devcontainer.system"}}') \
     || { echo "could not list containers; run agent doctor" >&2; return 1; }
-  # A replacement an interrupted launch left staged is not the workspace's.
-  listing="$(awk -v staged="$name.new" '$1 != staged' <<<"$listing")"
   # A container from before systems has neither label and reads as changed.
-  read -r _ id state built_id built <<<"$listing" || true
+  while read -r n i s b_id b; do
+    case "$n" in
+      "") ;;
+      "$name.new") staged="$i" ;;
+      "$name.old") old="$i $s $b_id $b" ;;
+      *) [[ -n "$id" ]] || { id="$i" state="$s" built_id="$b_id" built="$b"; } ;;
+    esac
+  done <<<"$listing"
+  # What an interrupted replacement left: its unfinished successor always
+  # goes, and its predecessor goes once a successor took the name.
+  if [[ -n "$old" && -z "$id" ]]; then
+    read -r id state built_id built <<<"$old"
+    aside=1 old=""
+  fi
+  for i in "$staged" "${old%% *}"; do
+    [[ -z "$i" ]] || docker rm -f "$i" >/dev/null \
+      || echo "could not remove a container an interrupted launch left ($i); run agent doctor" >&2
+  done
   [[ -n "$id" && "${REBUILD:-0}" != 1 && "$built_id" == "$spec_id" ]] || current=0
   timing "workspace setup"
 
@@ -400,26 +421,35 @@ launch() {
     docker image inspect agent-base:1 &>/dev/null \
       || tar -c -T /dev/null | docker import - agent-base:1 >/dev/null \
       || { echo "could not create the empty base image in the $VM VM" >&2; return 1; }
-    # Staged first, so one Docker refuses leaves the old container standing.
-    docker rm -f "$name.new" &>/dev/null || true
+    # The old container stands until its successor has started and holds its
+    # system, then gives up the name; each failure before that is undone.
     new="$(docker create --name "$name.new" "${run_args[@]}" agent-base:1)" \
-      || { echo "could not create this workspace's container (Docker's error is above); if another launch just did, run the command again" >&2; return 1; }
-    [[ -z "$id" ]] || docker rm -f "$id" >/dev/null || {
+      || { echo "could not create this workspace's container (Docker's error is above)" >&2; return 1; }
+    docker start "$new" >/dev/null || {
       docker rm -f "$new" &>/dev/null
-      echo "could not remove this workspace's old container; run agent doctor" >&2
+      echo "could not start this workspace's new container (Docker's error is above)" >&2
       return 1
     }
-    id="$new"
-    if ! { docker rename "$id" "$name" && docker start "$id" >/dev/null; }; then
-      docker rm -f "$id" &>/dev/null
-      echo "could not start this workspace's new container (Docker's error is above); run the command again" >&2
-      return 1
-    fi
     root_system "$system" || {
-      docker rm -f "$id" &>/dev/null
+      docker rm -f "$new" &>/dev/null
       echo "the $VM VM's store lost this system while its container was created; run the command again" >&2
       return 1
     }
+    [[ -z "$id" ]] || ((aside)) || docker rename "$id" "$name.old" || {
+      docker rm -f "$new" &>/dev/null
+      echo "could not set this workspace's old container aside (Docker's error is above); run agent doctor" >&2
+      return 1
+    }
+    docker rename "$new" "$name" || {
+      [[ -z "$id" ]] || ((aside)) || docker rename "$id" "$name" &>/dev/null
+      docker rm -f "$new" &>/dev/null
+      echo "could not name this workspace's new container (Docker's error is above); run agent doctor" >&2
+      return 1
+    }
+    # One that cannot be removed is left to the next launch, which drops it.
+    [[ -z "$id" ]] || docker rm -f "$id" >/dev/null \
+      || echo "could not remove this workspace's old container; the next launch tries again" >&2
+    id="$new"
   elif [[ "$state" != running ]]; then
     docker start "$id" >/dev/null \
       || { echo "could not start this workspace's container; run agent doctor" >&2; return 1; }
@@ -433,8 +463,10 @@ launch() {
   for var in TERM COLORTERM AGENT_TIMING "${forward[@]}"; do
     [[ -z "$var" ]] || exec_args+=(--env "$var")
   done
-  # The session inherits the lock, shared, and holds it until it ends.
+  # The session inherits its lock, shared, and holds it until it ends.
   flock -s "$lock"
+  exec {setup}>&-
+  setup=""
   (
     unset CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN
     unset OPENAI_API_KEY CODEX_API_KEY AGENT_CLAUDE_PROFILE
@@ -445,9 +477,7 @@ launch() {
     fi
     timing "credentials"
     exec docker exec "${exec_args[@]}" "$id" "$system/bin/session" "${cmd[@]}"
-  ) || rc=$?
-  exec {lock}>&-
-  return "$rc"
+  )
 }
 
 # Fleet .git changes run under host Git; detect them before launch and on exit.

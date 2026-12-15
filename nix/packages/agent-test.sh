@@ -76,14 +76,18 @@ case "$1" in
   start) exit "${DOCKER_START_RC:-0}" ;;
   rm) exit "${DOCKER_RM_RC:-0}" ;;
   ps)
+    # Whether the launch still holds a lock when the exit check lists containers.
+    [[ -z "${PS_LOCK_PROBE:-}" || "$*" != *-aq* ]] || lock_state "$PS_LOCK_PROBE" >"$HOME/.ps-lock-probe"
     [[ "${DOCKER_PS_RC:-0}" == 0 ]] || exit "$DOCKER_PS_RC"
     # Asked once whether another builder holds the name; then it is gone.
     if [[ "$*" == *agent-nix-builder* ]]; then
       [[ ! -e "$HOME/.builder-busy" ]] || { rm "$HOME/.builder-busy"; echo otherbuilder; }
       exit 0
     fi
-    # What an interrupted launch leaves staged is listed first, as the newest.
-    [[ -z "${DOCKER_STAGED:-}" || "$*" != *"{{.State}}"* ]] || echo "$DOCKER_STAGED stagedcid created ${DOCKER_SPEC:-}"
+    # What an interrupted replacement leaves: its successor, listed first as
+    # the newest, and its predecessor.
+    [[ -z "${DOCKER_STAGED:-}" || "$*" != *"{{.State}}"* ]] || echo "$DOCKER_STAGED stagedcid running ${DOCKER_SPEC:-}"
+    [[ -z "${DOCKER_OLD:-}" || "$*" != *"{{.State}}"* ]] || echo "$DOCKER_OLD oldcid running old /nix/store/old-agent-system-fleet"
     [[ -z "${DOCKER_PS:-}" ]] && exit 0
     if [[ "$*" == *-aq* ]]; then echo "$DOCKER_PS"
     elif [[ "$*" == *"{{.State}}"* ]]; then echo "agent-workspace $DOCKER_PS ${DOCKER_STATE:-running} ${DOCKER_SPEC:-} ${DOCKER_SYSTEM:-}"
@@ -103,7 +107,8 @@ case "$1" in
     [[ "${DOCKER_CREATE_RC:-0}" == 0 ]] || exit "$DOCKER_CREATE_RC"
     [[ -z "${SYSTEM_COLLECTED:-}" ]] || rm -f "$HOME/.system-built"
     echo newcid ;;
-  rename) exit "${DOCKER_RENAME_RC:-0}" ;;
+  # Fails when the new name ends as DOCKER_RENAME_FAIL does.
+  rename) [[ -z "${DOCKER_RENAME_FAIL:-}" || "$3" != *"$DOCKER_RENAME_FAIL" ]] ;;
   run)
     # Building a system, or asking whether the store holds one: it does once
     # a build has run.
@@ -283,8 +288,10 @@ called "docker run --rm -i --name agent-nix-builder --log-driver none -v agent-n
 called "docker create --name agent-fleet-"
 name="$(sed -n 's/^docker create --name \([^ ]*\)\.new .*/\1/p' "$log")"
 lock="$HOME/.local/state/agent-devcontainer/locks/$name.lock"
-called "docker rename newcid $name"
+setup="$HOME/.local/state/agent-devcontainer/locks/$name.setup"
 called "docker start newcid"
+called "docker rename newcid $name |"
+not_called "docker rm"
 called "--label=devcontainer.local_folder=$org --label=agent.devcontainer.profile=fleet --label=agent.devcontainer.spec=$fleet_id --label=agent.devcontainer.system=$fleet_system --label=agent.devcontainer.org=acme"
 called "--mount=type=bind,src=$org,dst=/workspace"
 called "--mount=type=bind,src=$HOME/.claude-shared/skills,dst=/home/vscode/.claude/skills,readonly"
@@ -295,7 +302,6 @@ called "docker exec --interactive --user 1000:1000 --workdir /workspace --env TZ
 if grep -F "docker create" "$log" | grep -qv "token=none"; then fail "a credential was in a container's environment"; fi
 not_called "colima start"
 not_called "colima status"
-not_called "docker rm -f newcid"
 not_called "claude-profile="
 # Fleet is pinned to the default VM whatever the ambient Docker settings say.
 called "docker info | token=none account=none $default_host ctx="
@@ -426,45 +432,99 @@ SYSTEM_BUILD_RC=125 expect 1 "remove a leftover builder: docker rm -f agent-nix-
 DOCKER_PS=c1 DOCKER_SPEC=old DOCKER_SYSTEM=/nix/store/old-agent-system-fleet expect 0 "" -- fleet acme
 called "$fleet_system /nix/var/nix/gcroots/agent/${fleet_system##*/} /nix/store/"
 called ".drv ! -name old-agent-system-fleet | token=none"
-# A replacement Docker refuses leaves the old container; a staged one is dropped.
+# The old container stands until its successor has started and taken the
+# name: a successor Docker refuses at any step before that is dropped alone.
+old_kept() {
+  not_called "docker rm -f c1"
+  not_called "docker exec"
+}
 DOCKER_PS=c1 DOCKER_SPEC=old DOCKER_SYSTEM=/nix/store/old-agent-system-fleet DOCKER_CREATE_RC=125 \
   expect 1 "could not create this workspace's container" -- fleet acme
-not_called "docker rm -f c1"
-not_called "docker exec"
-DOCKER_PS=c1 DOCKER_SPEC="$fleet_id" DOCKER_SYSTEM="$fleet_system" DOCKER_RM_RC=1 expect 1 "could not remove this workspace's old container" -- fleet acme --rebuild
+old_kept
+not_called "docker rename"
+DOCKER_PS=c1 DOCKER_SPEC=old DOCKER_SYSTEM=/nix/store/old-agent-system-fleet DOCKER_START_RC=1 \
+  expect 1 "could not start this workspace's new container" -- fleet acme
+old_kept
 called "docker rm -f newcid"
 not_called "docker rename"
-not_called "docker exec"
-DOCKER_START_RC=1 expect 1 "could not start this workspace's new container" -- fleet acme
+DOCKER_PS=c1 DOCKER_SPEC=old DOCKER_SYSTEM=/nix/store/old-agent-system-fleet SYSTEM_COLLECTED=1 \
+  expect 1 "store lost this system while its container was created" -- fleet acme
+old_kept
 called "docker rm -f newcid"
-not_called "docker exec"
-DOCKER_RENAME_RC=1 expect 1 "could not start this workspace's new container" -- fleet acme
-not_called "docker start"
-# A staged leftover is not the workspace's container, and is dropped.
-DOCKER_STAGED="$name.new" DOCKER_PS=c1 DOCKER_SPEC="$fleet_id" DOCKER_SYSTEM="$fleet_system" expect 0 "" -- fleet acme
-called "c1 $fleet_system/bin/session zsh"
-not_called "docker start"
-DOCKER_STAGED="$name.new" expect 0 "" -- fleet acme
-called "docker rm -f $name.new"
-called "docker create --name $name.new"
+touch "$HOME/.system-built"
+DOCKER_PS=c1 DOCKER_SPEC=old DOCKER_SYSTEM=/nix/store/old-agent-system-fleet DOCKER_RENAME_FAIL=.old \
+  expect 1 "could not set this workspace's old container aside" -- fleet acme
+old_kept
+called "docker rm -f newcid"
+# The old container takes its name back when the successor cannot have it.
+DOCKER_PS=c1 DOCKER_SPEC=old DOCKER_SYSTEM=/nix/store/old-agent-system-fleet DOCKER_RENAME_FAIL="$name" \
+  expect 1 "could not name this workspace's new container" -- fleet acme
+old_kept
+called "docker rename c1 $name.old |"
+called "docker rename c1 $name |"
+called "docker rm -f newcid"
+# It is removed last, in this order; one that stays is left to the next launch.
+DOCKER_PS=c1 DOCKER_SPEC=old DOCKER_SYSTEM=/nix/store/old-agent-system-fleet expect 0 "" -- fleet acme
+[[ "$(grep -oE "docker (create|start newcid|rename [^ ]+ [^ ]+|rm -f c1)" "$log" | cut -d' ' -f2 | tr '\n' ' ')" == "create start rename rename rm " ]] \
+  || fail "replacement steps out of order: $(grep -E "docker (create|start|rename|rm)" "$log")"
+DOCKER_PS=c1 DOCKER_SPEC="$fleet_id" DOCKER_SYSTEM="$fleet_system" DOCKER_RM_RC=1 \
+  expect 0 "could not remove this workspace's old container; the next launch tries again" -- fleet acme --rebuild
 called "newcid $fleet_system/bin/session zsh"
-# A session holds its workspace's lock, shared, for as long as it is attached.
+# What an interrupted replacement left is dropped: a successor that never took
+# the name, and a predecessor whose successor did.
+DOCKER_STAGED="$name.new" DOCKER_OLD="$name.old" DOCKER_PS=c1 DOCKER_SPEC="$fleet_id" DOCKER_SYSTEM="$fleet_system" expect 0 "" -- fleet acme
+called "docker rm -f stagedcid"
+called "docker rm -f oldcid"
+called "c1 $fleet_system/bin/session zsh"
+not_called "docker create"
+DOCKER_STAGED="$name.new" DOCKER_PS=c1 DOCKER_SPEC="$fleet_id" DOCKER_SYSTEM="$fleet_system" DOCKER_RM_RC=1 \
+  expect 0 "could not remove a container an interrupted launch left (stagedcid)" -- fleet acme
+called "c1 $fleet_system/bin/session zsh"
+# A predecessor with no successor is still the workspace's container, and
+# keeps the name it was set aside under until it is replaced.
+DOCKER_OLD="$name.old" expect 0 "system changed since it was created; replacing it" -- fleet acme
+not_called "docker rename oldcid"
+called "docker rename newcid $name |"
+called "docker rm -f oldcid"
+called "newcid $fleet_system/bin/session zsh"
+# A session holds its workspace's lock, shared, for as long as it is attached,
+# and nothing holds the setup lock by then.
 LOCK_PROBE="$lock" expect 0 "" -- fleet acme
 [[ "$(cat "$HOME/.lock-probe")" == shared ]] || fail "the session's lock is $(cat "$HOME/.lock-probe"), not shared"
+LOCK_PROBE="$setup" expect 0 "" -- fleet acme
+[[ "$(cat "$HOME/.lock-probe")" == free ]] || fail "a session kept the setup lock"
 [[ "$(lock_state "$lock")" == free ]] || fail "a launch that ended kept the workspace's lock"
-# hold_lock <LOCK_SH|LOCK_EX> <seconds>: hold it as another launch would.
+# A launch that failed holds neither lock while the exit check runs.
+for held_lock in "$setup" "$lock"; do
+  PS_LOCK_PROBE="$held_lock" DOCKER_CREATE_RC=125 expect 1 "could not create this workspace's container" -- fleet acme
+  [[ "$(cat "$HOME/.ps-lock-probe")" == free ]] || fail "a failed launch kept ${held_lock##*/} into the exit check"
+done
+# hold_lock <file> <LOCK_SH|LOCK_EX>: hold it as another launch would, for a
+# minute at most, until release_lock.
 hold_lock() {
+  local tries=0
   rm -f "$work/locked"
   python3 -c 'import fcntl, pathlib, sys, time
 f = open(sys.argv[1], "a")
 fcntl.flock(f, getattr(fcntl, sys.argv[2]))
-pathlib.Path(sys.argv[4]).touch()
-time.sleep(float(sys.argv[3]))' "$lock" "$1" "$2" "$work/locked" &
+pathlib.Path(sys.argv[3]).touch()
+time.sleep(60)' "$1" "$2" "$work/locked" &
   holder=$!
-  until [[ -e "$work/locked" ]]; do sleep 0.05; done
+  until [[ -e "$work/locked" ]]; do
+    tries=$((tries + 1))
+    if ! kill -0 "$holder" 2>/dev/null || ((tries >= 600)); then
+      fail "no lock holder"
+      return 1
+    fi
+    sleep 0.05
+  done
+}
+release_lock() {
+  kill "$holder" 2>/dev/null || true
+  wait "$holder" 2>/dev/null || true
 }
 # A container is not replaced under another open session, unless --rebuild asks.
-hold_lock LOCK_SH 60
+hold_lock "$lock" LOCK_SH
 DOCKER_PS=c1 DOCKER_SPEC=old DOCKER_SYSTEM=/nix/store/old-agent-system-fleet \
   expect 0 "Another session is open in this workspace's container, so it stays on the system it was created from" -- fleet acme
 not_called "docker rm"
@@ -474,14 +534,26 @@ DOCKER_PS=c1 expect 1 "Another session is open in this workspace's container, wh
 not_called "docker rm"
 DOCKER_PS=c1 DOCKER_SPEC=old DOCKER_SYSTEM=/nix/store/old-agent-system-fleet expect 0 "" -- fleet acme --rebuild
 called "docker rm -f c1"
-kill "$holder"
-wait "$holder" 2>/dev/null || true
-# A launch waits for another that is setting the container up, then decides.
-hold_lock LOCK_EX 1
-DOCKER_PS=c1 DOCKER_SPEC=old DOCKER_SYSTEM=/nix/store/old-agent-system-fleet \
-  expect 0 "Another launch is setting up this workspace's container; waiting for it." -- fleet acme
+release_lock
+# Launches set a workspace's container up one at a time: a second one waits,
+# --rebuild included, and lists the containers only once the first is done.
+hold_lock "$setup" LOCK_EX
+: >"$log"
+(cd "$work" && DOCKER_PS=c1 DOCKER_SPEC=old DOCKER_SYSTEM=/nix/store/old-agent-system-fleet "$agent" fleet acme --rebuild >"$work/waiting.out" 2>&1) &
+waiter=$!
+tries=0
+until grep -qF "Another launch is setting up this workspace's container; waiting for it." "$work/waiting.out" 2>/dev/null; do
+  tries=$((tries + 1))
+  if ! kill -0 "$waiter" 2>/dev/null || ((tries >= 600)); then
+    fail "a second launch did not wait: $(cat "$work/waiting.out")"
+    break
+  fi
+  sleep 0.05
+done
+not_called "docker ps -a --filter label=devcontainer.local_folder"
+release_lock
+wait "$waiter" || fail "the waiting launch failed: $(cat "$work/waiting.out")"
 called "docker rm -f c1"
-wait "$holder"
 BASE_IMAGE_RC=1 expect 0 "" -- fleet acme
 called "docker import - agent-base:1"
 # A system collected by a concurrent build while its container was created
