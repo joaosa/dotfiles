@@ -198,10 +198,10 @@ is running in it or another session is open in it: then it stays on its own
 system until they end. A session holds its workspace's lock for as long as it
 is attached, and launches set a workspace's container up one at a time, so
 none can start in a container that is being replaced. The old container is
-removed only once its replacement has started, so one Docker refuses leaves
-the old one in place. Named history and login volumes are preserved; changes
-made only to the old container filesystem are discarded. `--rebuild` forces a
-replacement.
+removed only once its replacement has started and reports ready, so one
+Docker refuses, or whose startup fails, leaves the old one in place. Named
+history and login volumes are preserved; changes made only to the old
+container filesystem are discarded. `--rebuild` forces a replacement.
 
 A build drops the systems that no container was created from and that no
 launch chose in the last hour, then collects what only they used. Builds in

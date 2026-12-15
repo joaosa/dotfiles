@@ -295,6 +295,16 @@ agents_running() {
   grep -qE '(^|[ /])\.?(claude|codex)(-wrapped)?( |$)' <<<"$processes"
 }
 
+# await_ready <container> <system>: wait for the entrypoint's ready file.
+await_ready() {
+  local deadline=$((SECONDS + ${AGENT_READY_TIMEOUT:-180}))
+  until docker exec "$1" "$2/rootfs/bin/test" -e /run/agent-devcontainer/ready &>/dev/null; do
+    [[ "$(docker inspect -f '{{.State.Running}}' "$1" 2>/dev/null)" == true ]] || return 1
+    ((SECONDS < deadline)) || return 1
+    sleep 0.2
+  done
+}
+
 # launch <dir> <profile> <claude-profile> <workdir> [<cmd>...]: open a session
 # in the workspace's container, creating it from the profile's pinned system
 # when there is none or it is out of date. REBUILD=1 recreates it.
@@ -421,7 +431,7 @@ launch_locked() {
     docker image inspect agent-base:1 &>/dev/null \
       || tar -c -T /dev/null | docker import - agent-base:1 >/dev/null \
       || { echo "could not create the empty base image in the $VM VM" >&2; return 1; }
-    # The old container stands until its successor has started and holds its
+    # The old container stands until its successor is ready and holds its
     # system, then gives up the name; each failure before that is undone.
     new="$(docker create --name "$name.new" "${run_args[@]}" agent-base:1)" \
       || { echo "could not create this workspace's container (Docker's error is above)" >&2; return 1; }
@@ -433,6 +443,12 @@ launch_locked() {
     root_system "$system" || {
       docker rm -f "$new" &>/dev/null
       echo "the $VM VM's store lost this system while its container was created; run the command again" >&2
+      return 1
+    }
+    await_ready "$new" "$system" || {
+      docker logs --tail 20 "$new" >&2
+      docker rm -f "$new" &>/dev/null
+      echo "this workspace's new container did not become ready (its last log lines are above); run agent doctor" >&2
       return 1
     }
     [[ -z "$id" ]] || ((aside)) || docker rename "$id" "$name.old" || {

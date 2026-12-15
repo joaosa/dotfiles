@@ -95,10 +95,15 @@ case "$1" in
     else echo table; fi ;;
   # Like Docker, which refuses a process listing without the pid column.
   top) [[ "${DOCKER_TOP_RC:-0}" == 0 && "$*" == *"-eo pid,"* ]] || exit 1; echo "${DOCKER_TOP:-zsh}" ;;
-  inspect) [[ "${DOCKER_STATE:-running}" == running ]] && echo true || echo false ;;
+  inspect)
+    # A successor runs unless NEW_STOPPED says its entrypoint gave up.
+    if [[ "${*: -1}" == newcid ]]; then [[ -z "${NEW_STOPPED:-}" ]] && echo true || echo false
+    else [[ "${DOCKER_STATE:-running}" == running ]] && echo true || echo false; fi ;;
   image) exit "${BASE_IMAGE_RC:-0}" ;;
   import) cat >/dev/null ;;
   exec)
+    # The launcher asking whether a successor is ready, which is no session.
+    [[ "$*" != *" -e /run/agent-devcontainer/ready" ]] || exit "${READY_RC:-0}"
     printf "%s\0" "$@" >"$EXEC_LOG"
     # Whether the session holds its workspace lock, and only shared.
     [[ -z "${LOCK_PROBE:-}" ]] || lock_state "$LOCK_PROBE" >"$HOME/.lock-probe"
@@ -432,11 +437,11 @@ SYSTEM_BUILD_RC=125 expect 1 "remove a leftover builder: docker rm -f agent-nix-
 DOCKER_PS=c1 DOCKER_SPEC=old DOCKER_SYSTEM=/nix/store/old-agent-system-fleet expect 0 "" -- fleet acme
 called "$fleet_system /nix/var/nix/gcroots/agent/${fleet_system##*/} /nix/store/"
 called ".drv ! -name old-agent-system-fleet | token=none"
-# The old container stands until its successor has started and taken the
-# name: a successor Docker refuses at any step before that is dropped alone.
+# The old container stands until its successor is ready and has taken the
+# name: a successor that fails at any step before that is dropped alone.
 old_kept() {
   not_called "docker rm -f c1"
-  not_called "docker exec"
+  not_called "/bin/session"
 }
 DOCKER_PS=c1 DOCKER_SPEC=old DOCKER_SYSTEM=/nix/store/old-agent-system-fleet DOCKER_CREATE_RC=125 \
   expect 1 "could not create this workspace's container" -- fleet acme
@@ -452,6 +457,19 @@ DOCKER_PS=c1 DOCKER_SPEC=old DOCKER_SYSTEM=/nix/store/old-agent-system-fleet SYS
 old_kept
 called "docker rm -f newcid"
 touch "$HOME/.system-built"
+# So is one whose entrypoint stops, or is still not ready when time runs out.
+DOCKER_PS=c1 DOCKER_SPEC=old DOCKER_SYSTEM=/nix/store/old-agent-system-fleet READY_RC=1 NEW_STOPPED=1 \
+  expect 1 "new container did not become ready" -- fleet acme
+old_kept
+called "docker logs --tail 20 newcid"
+called "docker rm -f newcid"
+not_called "docker rename"
+DOCKER_PS=c1 DOCKER_SPEC=old DOCKER_SYSTEM=/nix/store/old-agent-system-fleet READY_RC=1 AGENT_READY_TIMEOUT=0 \
+  expect 1 "new container did not become ready" -- fleet acme
+old_kept
+called "docker inspect -f {{.State.Running}} newcid"
+called "docker rm -f newcid"
+not_called "docker rename"
 DOCKER_PS=c1 DOCKER_SPEC=old DOCKER_SYSTEM=/nix/store/old-agent-system-fleet DOCKER_RENAME_FAIL=.old \
   expect 1 "could not set this workspace's old container aside" -- fleet acme
 old_kept
@@ -465,7 +483,7 @@ called "docker rename c1 $name |"
 called "docker rm -f newcid"
 # It is removed last, in this order; one that stays is left to the next launch.
 DOCKER_PS=c1 DOCKER_SPEC=old DOCKER_SYSTEM=/nix/store/old-agent-system-fleet expect 0 "" -- fleet acme
-[[ "$(grep -oE "docker (create|start newcid|rename [^ ]+ [^ ]+|rm -f c1)" "$log" | cut -d' ' -f2 | tr '\n' ' ')" == "create start rename rename rm " ]] \
+[[ "$(grep -oE "docker (create|start newcid|exec newcid|rename [^ ]+ [^ ]+|rm -f c1)" "$log" | cut -d' ' -f2 | tr '\n' ' ')" == "create start exec rename rename rm " ]] \
   || fail "replacement steps out of order: $(grep -E "docker (create|start|rename|rm)" "$log")"
 DOCKER_PS=c1 DOCKER_SPEC="$fleet_id" DOCKER_SYSTEM="$fleet_system" DOCKER_RM_RC=1 \
   expect 0 "could not remove this workspace's old container; the next launch tries again" -- fleet acme --rebuild
